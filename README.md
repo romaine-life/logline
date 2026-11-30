@@ -15,7 +15,7 @@ escapes. A message's line breaks become ` | `. One line per event, the file open
 closed for each line (so log-ship sees it at once), moved to `<name>.old` past 1 MiB.
 Never log a secret: every home PC's everyday NAS sign-in can read the pile.
 
-at-home-tools' [docs/app-logs.md](https://forgejo.romaine.life/romaine-life/at-home-tools/src/branch/main/docs/app-logs.md)
+log-ship's [docs/app-logs.md](https://forgejo.romaine.life/romaine-life/log-ship/src/branch/main/docs/app-logs.md)
 is where the standard is written down, with how logs are shipped and searched; this
 repository is how a program follows it.
 
