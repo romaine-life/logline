@@ -101,7 +101,11 @@ const file = Logger.open('pokosmari', 'POKOSMARI_LOG'); // a file, as a program 
 Fields are an object or an array of `[key, value]` pairs; a value is written with `String()`.
 
 `Parse` (Go, C#), `parse` (Rust, JavaScript) and `logline_parse` (C) read a line back and say
-what doesn't fit the standard; log-ship uses Go's to check what it ships.
+what doesn't fit the standard; log-ship uses Go's to check what it ships. The Rust crate's
+`parse` answers as Go's does, in Go's words: `rust/tests/compare.rs` replays 6,000 generated
+lines whose answers Go recorded in `testdata/parse-cases.jsonl` (`LOGLINE_RECORD=1 go test
+-run TestRecordParse .` records them again); a value with bytes that aren't UTF-8 is the one
+difference, as a Rust `String` holds U+FFFD for each.
 
 ## Masking credentials
 

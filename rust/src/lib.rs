@@ -17,6 +17,8 @@
 //! a line back.
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat};
+// Go's %q in the parse errors, and its QuotedPrefix and Unquote: the house's shared crate.
+use gostrings::strconv;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -49,7 +51,10 @@ impl std::str::FromStr for Level {
             "info" => Ok(Level::Info),
             "warn" => Ok(Level::Warn),
             "error" => Ok(Level::Error),
-            _ => Err(format!("level {s:?} isn't info, warn or error")),
+            _ => Err(format!(
+                "level {} isn't info, warn or error",
+                strconv::quote(s)
+            )),
         }
     }
 }
@@ -174,8 +179,12 @@ pub struct Entry {
 /// standard.
 pub fn parse(line: &str) -> Result<Entry, String> {
     let (stamp, rest) = line.split_once(' ').ok_or("no time")?;
-    let time = parse_time(stamp)
-        .ok_or_else(|| format!("time {stamp:?} isn't RFC 3339 with milliseconds and a zone"))?;
+    let time = parse_time(stamp).ok_or_else(|| {
+        format!(
+            "time {} isn't RFC 3339 with milliseconds and a zone",
+            strconv::quote(stamp)
+        )
+    })?;
     let (pid, rest) = rest.split_once(' ').ok_or("no pid=<n> after the time")?;
     let pid: u32 = pid
         .strip_prefix("pid=")
@@ -202,11 +211,11 @@ pub fn parse(line: &str) -> Result<Entry, String> {
     while !rest.is_empty() {
         rest = rest
             .strip_prefix(' ')
-            .ok_or_else(|| format!("junk after the message: {rest:?}"))?;
+            .ok_or_else(|| format!("junk after the message: {}", strconv::quote(rest)))?;
         let (key, after) = rest
             .split_once('=')
             .filter(|(k, _)| valid_key(k))
-            .ok_or_else(|| format!("field {rest:?} isn't key=value"))?;
+            .ok_or_else(|| format!("field {} isn't key=value", strconv::quote(rest)))?;
         let value;
         if after.starts_with('"') {
             let (v, a) =
@@ -214,12 +223,13 @@ pub fn parse(line: &str) -> Result<Entry, String> {
             value = v;
             rest = a;
         } else {
-            let end = after.find(' ').unwrap_or(after.len());
-            if end == 0 {
+            // Go's strings.Cut at the space: a single space ending the line ends it.
+            let (v, r) = after.split_once(' ').unwrap_or((after, ""));
+            if v.is_empty() {
                 return Err(format!("field {key} has no value"));
             }
-            value = after[..end].to_string();
-            rest = &after[end..];
+            value = v.to_string();
+            rest = if r.is_empty() { "" } else { &after[v.len()..] };
         }
         fields.push((key.to_string(), value));
     }
@@ -294,44 +304,20 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// Reads a Go-quoted string at the start of `s`: its value and what follows it.
+/// Go's `strconv.QuotedPrefix` and `strconv.Unquote` of it, by gostrings: the quoted
+/// string at the start of `s`, its value and what follows it. A value with bytes that aren't
+/// UTF-8 (an escape of byte 0x80, say) holds U+FFFD for each, as a `String` must.
 fn unquote_prefix(s: &str) -> Option<(String, &str)> {
+    let q = strconv::quoted_prefix(s.as_bytes()).ok()?;
+    let value = strconv::unquote(q).ok()?;
     let mut out = String::new();
-    let mut chars = s.char_indices();
-    chars.next()?; // the opening quote
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => return Some((out, &s[i + 1..])),
-            '\\' => {
-                let (_, e) = chars.next()?;
-                match e {
-                    '"' => out.push('"'),
-                    '\\' => out.push('\\'),
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    'a' => out.push('\x07'),
-                    'b' => out.push('\x08'),
-                    'f' => out.push('\x0c'),
-                    'v' => out.push('\x0b'),
-                    'x' | 'u' | 'U' => {
-                        let n = match e {
-                            'x' => 2,
-                            'u' => 4,
-                            _ => 8,
-                        };
-                        let hex: String = (0..n)
-                            .filter_map(|_| chars.next().map(|(_, h)| h))
-                            .collect();
-                        out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
-                    }
-                    _ => return None,
-                }
-            }
-            c => out.push(c),
+    for chunk in value.utf8_chunks() {
+        out.push_str(chunk.valid());
+        for _ in chunk.invalid() {
+            out.push(char::REPLACEMENT_CHARACTER);
         }
     }
-    None
+    Some((out, &s[q.len()..]))
 }
 
 /// Keeps a message on its line: line breaks become ` | `, tabs spaces, other control
