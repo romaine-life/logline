@@ -4,14 +4,14 @@ version = "0.1.0"
 edition = "2024"
 description = "The home estate's one log line, written and read the same way as the Go package"
 license = "MIT"
-repository = "https://forgejo.romaine.life/romaine-life/logline"
+repository = "https://forgejo.romaine.life/ordos/logline"
 publish = false
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 regex = "1"
 # Go's %q, QuotedPrefix and Unquote, as the house's shared crate.
-gostrings = { git = "https://forgejo.romaine.life/romaine-life/gostrings", tag = "v0.1.4" }
+gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings", tag = "v0.1.4" }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

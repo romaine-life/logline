@@ -1,11 +1,11 @@
 {
-  "name": "@romaine-life/logline",
+  "name": "@ordos/logline",
   "version": "0.0.0-development",
   "description": "The home estate's one log line, written and read the same way as the Go package: format, parse, a file or stream Logger, redact.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://forgejo.romaine.life/romaine-life/logline.git"
+    "url": "https://forgejo.romaine.life/ordos/logline.git"
   },
   "type": "module",
   "exports": "./js/logline.mjs",
