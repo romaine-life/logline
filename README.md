@@ -35,10 +35,13 @@ defer log.Panic() // a crash is logged, then still ends the program
 svc := logline.New(os.Stdout) // a service: its platform ships stdout
 ```
 
-**Rust** (`logline`, by git tag):
+**Rust** (`logline`). Inside ordos, by its repository alone, with no tag: every component
+names the same source, so Cargo takes one copy, and ordos's Cargo.lock says which commit (kb
+world-components-no-version-pins). A program outside ordos pins a release tag:
 
 ```toml
-logline = { git = "https://forgejo.romaine.life/ix/logline", tag = "v0.1.0" }
+logline = { git = "https://forgejo.romaine.life/ix/logline" }                  # inside ordos
+logline = { git = "https://forgejo.romaine.life/ix/logline", tag = "v0.1.14" } # outside it
 ```
 
 ```rust
