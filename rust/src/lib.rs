@@ -17,8 +17,6 @@
 //! a line back.
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat};
-// Go's %q in the parse errors, and its QuotedPrefix and Unquote: the house's shared crate.
-use gostrings::strconv;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -51,10 +49,7 @@ impl std::str::FromStr for Level {
             "info" => Ok(Level::Info),
             "warn" => Ok(Level::Warn),
             "error" => Ok(Level::Error),
-            _ => Err(format!(
-                "level {} isn't info, warn or error",
-                strconv::quote(s)
-            )),
+            _ => Err(format!("level {s:?} isn't info, warn or error",)),
         }
     }
 }
@@ -179,12 +174,8 @@ pub struct Entry {
 /// standard.
 pub fn parse(line: &str) -> Result<Entry, String> {
     let (stamp, rest) = line.split_once(' ').ok_or("no time")?;
-    let time = parse_time(stamp).ok_or_else(|| {
-        format!(
-            "time {} isn't RFC 3339 with milliseconds and a zone",
-            strconv::quote(stamp)
-        )
-    })?;
+    let time = parse_time(stamp)
+        .ok_or_else(|| format!("time {stamp:?} isn't RFC 3339 with milliseconds and a zone",))?;
     let (pid, rest) = rest.split_once(' ').ok_or("no pid=<n> after the time")?;
     let pid: u32 = pid
         .strip_prefix("pid=")
@@ -211,11 +202,11 @@ pub fn parse(line: &str) -> Result<Entry, String> {
     while !rest.is_empty() {
         rest = rest
             .strip_prefix(' ')
-            .ok_or_else(|| format!("junk after the message: {}", strconv::quote(rest)))?;
+            .ok_or_else(|| format!("junk after the message: {rest:?}"))?;
         let (key, after) = rest
             .split_once('=')
             .filter(|(k, _)| valid_key(k))
-            .ok_or_else(|| format!("field {} isn't key=value", strconv::quote(rest)))?;
+            .ok_or_else(|| format!("field {rest:?} isn't key=value"))?;
         let value;
         if after.starts_with('"') {
             let (v, a) =
@@ -304,12 +295,59 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// Go's `strconv.QuotedPrefix` and `strconv.Unquote` of it, by gostrings: the quoted
-/// string at the start of `s`, its value and what follows it. A value with bytes that aren't
-/// UTF-8 (an escape of byte 0x80, say) holds U+FFFD for each, as a `String` must.
+/// The quoted string at the start of `s`, its value and what follows it. It reads every
+/// escape a line's writers use, Go's among them: `\"`, `\\`, `\a`, `\b`, `\f`, `\n`, `\r`,
+/// `\t`, `\v`, a byte as `\xNN` or octal `\NNN`, and a character as `\uNNNN` or
+/// `\UNNNNNNNN`. A value with bytes that aren't UTF-8 (an escape of byte 0x80, say) holds
+/// U+FFFD for each, as a `String` must. None for a string that isn't closed on its line or
+/// holds an escape that isn't one of these.
 fn unquote_prefix(s: &str) -> Option<(String, &str)> {
-    let q = strconv::quoted_prefix(s.as_bytes()).ok()?;
-    let value = strconv::unquote(q).ok()?;
+    let body = s.strip_prefix('"')?;
+    let mut value = Vec::new();
+    let mut chars = body.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((lossy(&value), &body[i + 1..])),
+            '\n' => return None,
+            '\\' => {
+                let (_, e) = chars.next()?;
+                let mut digits = |first: Option<char>, n: usize, radix: u32| -> Option<u32> {
+                    let text: String = first
+                        .into_iter()
+                        .map(Some)
+                        .chain((0..n).map(|_| chars.next().map(|(_, d)| d)))
+                        .collect::<Option<_>>()?;
+                    if !text.chars().all(|d| d.is_digit(radix)) {
+                        return None;
+                    }
+                    u32::from_str_radix(&text, radix).ok()
+                };
+                match e {
+                    'a' => value.push(0x07),
+                    'b' => value.push(0x08),
+                    'f' => value.push(0x0c),
+                    'n' => value.push(b'\n'),
+                    'r' => value.push(b'\r'),
+                    't' => value.push(b'\t'),
+                    'v' => value.push(0x0b),
+                    '\\' | '"' => value.push(e as u8),
+                    'x' => value.push(digits(None, 2, 16)? as u8),
+                    '0'..='7' => value.push(u8::try_from(digits(Some(e), 2, 8)?).ok()?),
+                    'u' | 'U' => {
+                        let c = char::from_u32(digits(None, if e == 'u' { 4 } else { 8 }, 16)?)?;
+                        value.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                    }
+                    _ => return None,
+                }
+            }
+            c => value.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    None
+}
+
+/// Bytes as text, each byte that isn't part of a UTF-8 character as one U+FFFD.
+fn lossy(value: &[u8]) -> String {
     let mut out = String::new();
     for chunk in value.utf8_chunks() {
         out.push_str(chunk.valid());
@@ -317,7 +355,7 @@ fn unquote_prefix(s: &str) -> Option<(String, &str)> {
             out.push(char::REPLACEMENT_CHARACTER);
         }
     }
-    Some((out, &s[q.len()..]))
+    out
 }
 
 /// Keeps a message on its line: line breaks become ` | `, tabs spaces, other control

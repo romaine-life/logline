@@ -10,8 +10,6 @@ publish = false
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 regex = "1"
-# Go's %q, QuotedPrefix and Unquote, as the house's shared crate.
-gostrings = { git = "https://forgejo.romaine.life/ix/gostrings" }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
