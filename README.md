@@ -60,19 +60,19 @@ log.Error("ingest failed", ("error", LogLine.Redact(e.Message)));
 var svc = new Logger(Console.Out); // a service: its platform ships stdout
 ```
 
-**JavaScript** (`@ordos/logline`, `js/logline.mjs`; an ES module for Node 20 and later,
+**JavaScript** (`@ix/logline`, `js/logline.mjs`; an ES module for Node 20 and later,
 no dependencies). Each release publishes it to Forgejo's npm registry at the release's
 version (pipeline-templates' `packages.mjs`); a service takes it with the registry lines in
 an `.npmrc` beside its `package.json` and an exact pin, and every later release proposes
 itself to that service as a take-up PR:
 
 ```text
-@ordos:registry=https://forgejo.romaine.life/api/packages/ordos/npm/
-//forgejo.romaine.life/api/packages/ordos/npm/:_authToken=${FORGEJO_PACKAGES_TOKEN}
+@ix:registry=https://forgejo.romaine.life/api/packages/ix/npm/
+//forgejo.romaine.life/api/packages/ix/npm/:_authToken=${FORGEJO_PACKAGES_TOKEN}
 ```
 
 ```js
-import {Logger, redact} from '@ordos/logline';
+import {Logger, redact} from '@ix/logline';
 
 const log = Logger.stream(process.stdout); // a service: its platform ships stdout
 log.warn('download stalled', {step: 'tools', took: '41.2s'});
@@ -141,7 +141,7 @@ pipeline-templates' `go`, `rust`, `dotnet` (Windows), `web-app`
 and `release` suites, topic `release-module`: every pull request runs each language's tests,
 and a merge that changes the code takes the next tag and publishes it with its source. Each
 fleet repository whose `go.mod` requires the module gets a take-up PR, and the release
-publishes `@ordos/logline` to Forgejo's npm registry, which proposes it to every
+publishes `@ix/logline` to Forgejo's npm registry, which proposes it to every
 repository whose `package.json` uses it. Rust users move their git tag; C# programs move the
 commit or tag they pin. Go fetches the module by its GitHub path (a push mirror of
 this repository), which the go suite maps to Forgejo; Cargo fetches from Forgejo directly, as

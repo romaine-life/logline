@@ -1,5 +1,5 @@
 {
-  "name": "@ordos/logline",
+  "name": "@ix/logline",
   "version": "0.0.0-development",
   "description": "The home estate's one log line, written and read the same way as the Go package: format, parse, a file or stream Logger, redact.",
   "license": "MIT",
