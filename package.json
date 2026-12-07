@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://forgejo.romaine.life/ordos/logline.git"
+    "url": "https://forgejo.romaine.life/ix/logline.git"
   },
   "type": "module",
   "exports": "./js/logline.mjs",

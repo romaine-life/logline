@@ -1,8 +1,8 @@
 # logline
 
-> A library of [ordos](https://forgejo.romaine.life/ordos/ordos): ordos is its first consumer,
+> A library of [ordos](https://forgejo.romaine.life/ix/ix): ordos is its first consumer,
 > and what ordos needs decides a change here. Repositories outside ordos use it too, from
-> `forgejo.romaine.life/ordos/logline`; what they need comes second.
+> `forgejo.romaine.life/ix/logline`; what they need comes second.
 
 The home estate's one log line, and the libraries every program writes it with
 ([AHT-204](https://openproject.home.romaine.life/wp/AHT-204)):
@@ -25,7 +25,7 @@ repository is how a program follows it.
 
 ## Using it
 
-**Go** (`forgejo.romaine.life/ordos/logline`):
+**Go** (`forgejo.romaine.life/ix/logline`):
 
 ```go
 log := logline.Open("home-sync", "HOME_SYNC_LOG") // %LOCALAPPDATA%\home-sync\home-sync.log, or $HOME_SYNC_LOG
@@ -38,7 +38,7 @@ svc := logline.New(os.Stdout) // a service: its platform ships stdout
 **Rust** (`logline`, by git tag):
 
 ```toml
-logline = { git = "https://forgejo.romaine.life/ordos/logline", tag = "v0.1.0" }
+logline = { git = "https://forgejo.romaine.life/ix/logline", tag = "v0.1.0" }
 ```
 
 ```rust
