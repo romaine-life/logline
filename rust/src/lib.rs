@@ -15,6 +15,12 @@
 //! A [`Logger`] appends lines to a file, opening and closing it for each line so log-ship
 //! sees every line at once, and moves the file to `<name>.old` past 1 MiB. [`parse`] reads
 //! a line back.
+//!
+//! In the world (ordos.exe) no role picks where it logs (kb world-owns-every-log): the
+//! launcher [`hand`]s the role a process runs its log before the role starts, every
+//! [`Logger::open`] in that process writes there, and a role's other files go [`beside`] it
+//! (a program it runs that we don't write: [`third_party`]). log-ship ships the world's log
+//! folder by one rule, each file under the app its folder names.
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat};
 // Go's %q in the parse errors, and its QuotedPrefix and Unquote: the house's shared crate.
@@ -23,7 +29,7 @@ use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// How much a line matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,14 +76,52 @@ pub struct Logger {
     lock: Mutex<()>,
 }
 
+/// The log the world handed this process's role.
+static HANDED: OnceLock<PathBuf> = OnceLock::new();
+
+/// The world hands the role this process runs its log (kb world-owns-every-log): ordos.exe's
+/// launcher calls it before the role runs, as it hands the role its hash and tag. The first
+/// call counts.
+pub fn hand(path: impl Into<PathBuf>) {
+    let _ = HANDED.set(path.into());
+}
+
+/// The log the world handed this process's role, if it runs as one.
+pub fn handed() -> Option<&'static Path> {
+    HANDED.get().map(PathBuf::as_path)
+}
+
+/// The file `name` in the folder of the log the world handed this process's role: another log
+/// of the role's own, which log-ship ships under the role's name.
+pub fn beside(name: &str) -> Option<PathBuf> {
+    Some(handed()?.parent()?.join(name))
+}
+
+/// The folder for the logs of programs the role runs but we don't write (llama-server,
+/// spotify-player's upstream tracing, Rio's): `third-party` beside the role's handed log,
+/// which log-ship ships under the role's name without checking its lines against the
+/// standard.
+pub fn third_party_folder() -> Option<PathBuf> {
+    Some(handed()?.parent()?.join("third-party"))
+}
+
+/// The log `name` of a program the role runs but we don't write, in [`third_party_folder`].
+pub fn third_party(name: &str) -> Option<PathBuf> {
+    Some(third_party_folder()?.join(name))
+}
+
 impl Logger {
-    /// The log of the program named `app`: `%LOCALAPPDATA%\<app>\<app>.log` on Windows (the
-    /// user's cache directory elsewhere), or the path in the environment variable
-    /// `override_var` when it is set, which tests use to keep their lines out of the pile.
+    /// The log of the program named `app`: the path in the environment variable
+    /// `override_var` when it is set, which tests use to keep their lines out of the pile;
+    /// else the log the world [`hand`]ed this process's role; else, outside the world,
+    /// `%LOCALAPPDATA%\<app>\<app>.log` on Windows (the user's cache directory elsewhere).
     pub fn open(app: &str, override_var: &str) -> Logger {
         let path = match std::env::var_os(override_var) {
             Some(p) if !override_var.is_empty() && !p.is_empty() => Some(PathBuf::from(p)),
-            _ => cache_dir().map(|d| d.join(app).join(format!("{app}.log"))),
+            _ => match handed() {
+                Some(p) => Some(p.to_path_buf()),
+                None => cache_dir().map(|d| d.join(app).join(format!("{app}.log"))),
+            },
         };
         Logger {
             path,
