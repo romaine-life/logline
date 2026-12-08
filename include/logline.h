@@ -83,12 +83,10 @@ struct logline_logger {
     atomic_flag busy;
 };
 
-// The log of the program named app: %LOCALAPPDATA%\<app>\<app>.log on Windows (the user's cache
-// directory elsewhere), or the path in the environment variable override_var when it is set,
-// which tests use to keep their lines out of the pile.
-void logline_open(struct logline_logger *log, str app, str override_var);
-// A log at path.
-void logline_open_file(struct logline_logger *log, str path);
+// A log at path, which the caller is handed: the world hands every role its log path (kb
+// world-owns-every-log), so logline reads no environment and guesses no folder. An empty path
+// logs nothing.
+void logline_logger_open(struct logline_logger *log, str path);
 // Gives back what the logger holds.
 void logline_close(struct logline_logger *log);
 // The file the logger appends to; empty for none.

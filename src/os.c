@@ -26,19 +26,6 @@ static wchar_t *os_wide(str path, size_t *count) {
     return w;
 }
 
-static void os_put_utf8(struct buf *out, const wchar_t *w, size_t len) {
-    if (len == 0) {
-        return;
-    }
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, (int)len, nullptr, 0, nullptr, nullptr);
-    if (n <= 0) {
-        return;
-    }
-    buf_reserve(out, (size_t)n);
-    WideCharToMultiByte(CP_UTF8, 0, w, (int)len, &out->ptr[out->len], n, nullptr, nullptr);
-    out->len += (size_t)n;
-}
-
 uint32_t logline_os_pid(void) {
     return GetCurrentProcessId();
 }
@@ -67,25 +54,6 @@ struct logline_time logline_os_now(void) {
     uint64_t since = os_ticks(utc) - os_epoch_ticks;
     return (struct logline_time){
         .seconds = (int64_t)(since / 10000000), .nanos = (int32_t)(since % 10000000) * 100, .offset = offset};
-}
-
-bool logline_os_env(const char *name, struct buf *out) {
-    size_t count;
-    wchar_t *wname = os_wide(str_from(name), &count);
-    DWORD n = GetEnvironmentVariableW(wname, nullptr, 0);
-    bool found = n > 0;
-    if (found) {
-        wchar_t *value = ALLOC(alloc_heap(), wchar_t, n);
-        DWORD got = GetEnvironmentVariableW(wname, value, n);
-        os_put_utf8(out, value, got);
-        ALLOC_DROP(alloc_heap(), value, n);
-    }
-    ALLOC_DROP(alloc_heap(), wname, count);
-    return found;
-}
-
-bool logline_os_cache_dir(struct buf *out) {
-    return logline_os_env("LOCALAPPDATA", out);
 }
 
 char logline_os_separator(void) {
@@ -165,19 +133,6 @@ bool logline_os_append(str path, str bytes) {
 
 bool logline_os_write(str path, str bytes) {
     return os_write(path, bytes, false);
-}
-
-bool logline_os_temp_dir(struct buf *out) {
-    wchar_t w[MAX_PATH + 1];
-    DWORD n = GetTempPathW(MAX_PATH + 1, w);
-    if (n == 0 || n > MAX_PATH) {
-        return false;
-    }
-    while (n > 0 && (w[n - 1] == L'\\' || w[n - 1] == L'/')) {
-        n--;
-    }
-    os_put_utf8(out, w, n);
-    return true;
 }
 
 bool logline_os_read(str path, struct buf *out) {
@@ -286,30 +241,6 @@ struct logline_time logline_os_now(void) {
     return (struct logline_time){.seconds = (int64_t)now.tv_sec, .nanos = (int32_t)now.tv_nsec, .offset = offset};
 }
 
-bool logline_os_env(const char *name, struct buf *out) {
-    const char *value = getenv(name);
-    if (value == nullptr) {
-        return false;
-    }
-    buf_put(out, str_from(value));
-    return true;
-}
-
-bool logline_os_cache_dir(struct buf *out) {
-    const char *xdg = getenv("XDG_CACHE_HOME");
-    if (xdg != nullptr && xdg[0] != '\0') {
-        buf_put(out, str_from(xdg));
-        return true;
-    }
-    const char *home = getenv("HOME");
-    if (home == nullptr) {
-        return false;
-    }
-    buf_put(out, str_from(home));
-    buf_put(out, STR("/.cache"));
-    return true;
-}
-
 char logline_os_separator(void) {
     return '/';
 }
@@ -389,15 +320,6 @@ bool logline_os_append(str path, str bytes) {
 
 bool logline_os_write(str path, str bytes) {
     return os_write(path, bytes, O_TRUNC);
-}
-
-bool logline_os_temp_dir(struct buf *out) {
-    const char *tmp = getenv("TMPDIR");
-    buf_put(out, tmp != nullptr && tmp[0] != '\0' ? str_from(tmp) : STR("/tmp"));
-    while (out->len > 1 && out->ptr[out->len - 1] == '/') {
-        out->len--;
-    }
-    return true;
 }
 
 bool logline_os_read(str path, struct buf *out) {

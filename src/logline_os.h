@@ -16,11 +16,6 @@
 uint32_t logline_os_pid(void);
 // Now, with the local zone's offset at that moment.
 struct logline_time logline_os_now(void);
-// The environment variable's value appended to out (UTF-8); false when it is unset.
-bool logline_os_env(const char *name, struct buf *out);
-// The folder logs go under: %LOCALAPPDATA% on Windows, else $XDG_CACHE_HOME (when set and not
-// empty) or $HOME/.cache. Appended to out; false when there is none.
-bool logline_os_cache_dir(struct buf *out);
 // The path separator: '\\' on Windows, '/' elsewhere.
 char logline_os_separator(void);
 // Whether c separates a path's parts ('\\' and '/' on Windows, '/' elsewhere).
@@ -34,9 +29,8 @@ bool logline_os_make_dirs(str path);
 // Appends bytes to the file, making it when it isn't there.
 bool logline_os_append(str path, str bytes);
 
-// For the tests: a folder for temporary files (appended to out), a file's bytes (appended to
-// out), a file written whole, and a folder removed with everything in it.
-bool logline_os_temp_dir(struct buf *out);
+// For the tests: a file's bytes (appended to out), a file written whole, and a folder removed
+// with everything in it.
 bool logline_os_read(str path, struct buf *out);
 bool logline_os_write(str path, str bytes);
 void logline_os_remove_tree(str path);

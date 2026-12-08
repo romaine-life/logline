@@ -43,7 +43,7 @@ in through Ammon (`--with logline=<checkout>`, beside ix/base):
 #include "logline.h"
 
 struct logline_logger log;
-logline_open(&log, STR("tuimail"), STR("TUIMAIL_LOG"));
+logline_logger_open(&log, log_path); // the path the world handed the role
 logline_warn(&log, STR("download stalled"),
              (struct logline_field[]){{STR("step"), STR("tools")}, {STR("took"), took_text}}, 2);
 logline_close(&log);
@@ -58,13 +58,14 @@ What a later port relies on:
   duration into a `str` first, as the Rust's `Display` would have written it.
 - **Levels** are `logline_level_info`, `logline_level_warn` and `logline_level_error`;
   `logline_info`, `logline_warn` and `logline_error` are the calls.
-- **A logger owns its path** (`logline_open`, `logline_open_file`) and gives it back with
+- **A logger owns its path** (`logline_logger_open`) and gives it back with
   `logline_close`, so a test that opens one closes it before it exits (the allocator's leak
   check). It is safe from several threads: a spin lock guards rotate-and-append until ix/platform
   has a mutex in C (ORD-166's register).
 - **The world hands a role its log path** (kb world-owns-every-log): a role calls
-  `logline_open_file` with it. `logline_open`'s override variable is for programs outside the
-  world.
+  `logline_logger_open` with it. logline reads no environment and guesses no folder (kb
+  c-world-strangers-enforced: only ix/platform reads the environment); the Rust's override
+  variable and %LOCALAPPDATA% lookup are gone.
 - **Parsing** gives a `struct logline_entry` whose message and fields are its own `struct buf`s;
   `logline_entry_drop` gives them back, after a failed parse too.
 - **`logline_redact(text, out)`** appends the masked text to a `struct buf`. Its patterns are

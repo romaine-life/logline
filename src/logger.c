@@ -7,31 +7,7 @@ static void logger_init(struct logline_logger *log) {
     atomic_flag_clear(&log->busy);
 }
 
-void logline_open(struct logline_logger *log, str app, str override_var) {
-    logger_init(log);
-    struct buf name;
-    buf_init(&name, alloc_heap());
-    buf_put(&name, override_var);
-    buf_put_byte(&name, '\0');
-    if (override_var.len > 0 && logline_os_env(name.ptr, &log->path) && log->path.len > 0) {
-        buf_drop(&name);
-        return;
-    }
-    buf_drop(&name);
-    buf_clear(&log->path);
-    if (!logline_os_cache_dir(&log->path)) {
-        buf_clear(&log->path);
-        return;
-    }
-    char sep = logline_os_separator();
-    buf_put_byte(&log->path, sep);
-    buf_put(&log->path, app);
-    buf_put_byte(&log->path, sep);
-    buf_put(&log->path, app);
-    buf_put(&log->path, STR(".log"));
-}
-
-void logline_open_file(struct logline_logger *log, str path) {
+void logline_logger_open(struct logline_logger *log, str path) {
     logger_init(log);
     buf_put(&log->path, path);
 }

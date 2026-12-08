@@ -119,13 +119,13 @@ static void a_file_log_appends_and_rotates(void) {
     buf_init(&old, a);
     buf_init(&text, a);
     char sep = logline_os_separator();
-    LOGLINE_CHECK(logline_os_temp_dir(&dir));
-    buf_format(&dir, "%clogline-test-%lu", sep, (unsigned long)logline_os_pid());
+    // Under the folder the tests run in (Ammon's working folder): no environment is read.
+    buf_format(&dir, "logline-test-%lu", (unsigned long)logline_os_pid());
     buf_put(&path, buf_str(&dir));
     buf_format(&path, "%capp%capp.log", sep, sep);
 
     struct logline_logger log;
-    logline_open_file(&log, buf_str(&path));
+    logline_logger_open(&log, buf_str(&path));
     logline_info(&log, STR("one"), (struct logline_field[]){{STR("n"), STR("1")}}, 1);
     logline_warn(&log, STR("two"), nullptr, 0);
     LOGLINE_CHECK(logline_os_read(buf_str(&path), &text));
@@ -167,21 +167,9 @@ static void a_file_log_appends_and_rotates(void) {
     buf_drop(&dir);
 }
 
-// A logger opened by name: the override variable when set, else the cache folder's app/app.log.
-static void a_logger_finds_its_file(void) {
-    struct logline_logger log;
-    logline_open(&log, STR("app"), STR("LOGLINE_TEST_NO_SUCH_VARIABLE"));
-    char sep = logline_os_separator();
-    char tail[16];
-    snprintf(tail, sizeof tail, "%capp%capp.log", sep, sep);
-    LOGLINE_CHECK(logline_path(&log).len == 0 || str_ends_with(logline_path(&log), str_from(tail)));
-    logline_close(&log);
-}
-
 int main(void) {
     golden_lines_format_and_parse();
     parse_refuses_what_isnt_the_standard();
     a_file_log_appends_and_rotates();
-    a_logger_finds_its_file();
     return check_end("golden");
 }
