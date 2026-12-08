@@ -118,9 +118,11 @@ Fields are an object or an array of `[key, value]` pairs; a value is written wit
 
 `Parse` (Go, C#), `parse` (JavaScript) and `logline_parse` (C) read a line back and say
 what doesn't fit the standard; log-ship uses Go's to check what it ships. The C answers as
-Go's does, in Go's words, but for a value with bytes that aren't UTF-8, which holds U+FFFD for
-each (as the Rust's `String` did), and for unusual non-ASCII characters in an error's quoted
-text, which Go's `%q` escapes by Unicode's tables and the C by a short list.
+Go's does, in Go's words, but for unusual non-ASCII characters in an error's quoted text, which
+Go's `%q` escapes by Unicode's tables and the C by a short list. A quoted value keeps the bytes
+its escapes spell, UTF-8 or not, as Go's does; the Rust's `String` made each U+FFFD. The writers
+write bytes that aren't UTF-8 as Go does: U+FFFD for each in a message, one for each run in a
+value.
 
 ## Masking credentials
 
@@ -129,6 +131,8 @@ replace what looks like a credential with `***`, keeping the rest of the text. P
 or message through it that holds text from outside the program: a command's output or the
 arguments it was run with, another tool's error text, a URL, a header, a container's log line.
 Text the program writes itself (its own messages, counts, paths it chose) needs none.
+In C, a text one of the shapes' searches can't finish on (PCRE2's match limit; Go's RE2 has
+none) comes back as `***` whole, since nothing can say it holds no credential.
 
 ```go
 log.Error("command failed", "name", name, "error", logline.Redact(err.Error()))

@@ -89,6 +89,8 @@ static void parse_refuses_what_isnt_the_standard(void) {
         "2026-11-25T10:30:43.123-08:00 pid=1 info msg k=\"unterminated",
         "2026-11-25T10:30:43.123-08:00 pid=1 info msg k=",
         "2026-11-25T10:30:43.123-08:00 pid=1 info \"quoted\"junk",
+        "2026-11-25t10:30:43.123-08:00 pid=1 info a lower-case t",  // Go's layout takes only T
+        "2026-11-25T23:59:60.123Z pid=1 info a sixtieth second",     // and seconds to 59
     };
     for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
         struct logline_entry e;
@@ -167,9 +169,32 @@ static void a_file_log_appends_and_rotates(void) {
     buf_drop(&dir);
 }
 
+// Bytes that aren't UTF-8, as the Go package has them: written as U+FFFD (for each byte in a
+// message, for each run of them in a value), and read back from a quoted value's escapes as the
+// bytes they spell. An unquoted message loses only the one space before its fields.
+static void bytes_that_arent_utf8_and_spaces_as_go_has_them(void) {
+    struct buf out;
+    buf_init(&out, alloc_heap());
+    struct logline_field fields[] = {{STR("k"), (str){"caf\xe9\xff!", 6}}};
+    logline_format(&out, (struct logline_time){}, 1, logline_level_info, (str){"a\xff\xfe" "b", 4}, fields, 1);
+    LOGLINE_CHECK(str_ends_with(buf_str(&out), STR(" info a\xef\xbf\xbd\xef\xbf\xbd" "b k=caf\xef\xbf\xbd!")));
+    buf_drop(&out);
+
+    struct logline_entry e;
+    struct error err;
+    LOGLINE_CHECK(logline_parse(STR("2026-11-25T10:30:43.123Z pid=1 info x k=\"\\x80\""), &e, &err) == status_ok);
+    LOGLINE_CHECK(e.count == 1 && str_eq(buf_str(&e.fields[0].value), (str){"\x80", 1}));
+    logline_entry_drop(&e);
+
+    LOGLINE_CHECK(logline_parse(STR("2026-11-25T10:30:43.123Z pid=1 info hello   k=v"), &e, &err) == status_ok);
+    LOGLINE_CHECK(str_eq(buf_str(&e.message), STR("hello  ")));
+    logline_entry_drop(&e);
+}
+
 int main(void) {
     golden_lines_format_and_parse();
     parse_refuses_what_isnt_the_standard();
+    bytes_that_arent_utf8_and_spaces_as_go_has_them();
     a_file_log_appends_and_rotates();
     return check_end("golden");
 }

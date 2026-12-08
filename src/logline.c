@@ -327,7 +327,8 @@ bool logline_time_eq(struct logline_time a, struct logline_time b) {
 
 // The line's time: exactly three fractional digits and a zone (Z or +hh:mm).
 static bool logline_parse_time(str s, struct logline_time *t) {
-    if (s.len < 24 || s.ptr[19] != '.') {
+    // Go's time.Parse(TimeLayout) takes only an upper-case T, and no 60th second.
+    if (s.len < 24 || s.ptr[10] != 'T' || s.ptr[17] == '6' || s.ptr[19] != '.') {
         return false;
     }
     for (size_t i = 20; i < 23; i++) {
@@ -425,13 +426,38 @@ static bool logline_has_byte(str s, char c) {
     return false;
 }
 
-static void logline_put_value(struct buf *out, str v) {
+// v with each run of bytes that start no UTF-8 made one U+FFFD, as Go's strings.ToValidUTF8,
+// into out.
+static void logline_valid_utf8(str v, struct buf *out) {
+    bool in_run = false;
+    for (size_t i = 0; i < v.len;) {
+        uint32_t c;
+        size_t n = logline_decode(v, i, &c);
+        if (c == UINT32_MAX) {
+            if (!in_run) {
+                logline_put_utf8(out, 0xfffdU);
+            }
+            in_run = true;
+        } else {
+            buf_put(out, str_slice(v, i, n));
+            in_run = false;
+        }
+        i = logline_plus(i, n);
+    }
+}
+
+static void logline_put_value(struct buf *out, str raw) {
+    struct buf valid;
+    buf_init(&valid, alloc_heap());
+    logline_valid_utf8(raw, &valid);
+    str v = valid.len == 0 ? (str){"", 0} : buf_str(&valid);
     if (v.len == 0 || logline_has_byte(v, ' ') || logline_has_byte(v, '"') || logline_has_byte(v, '=') ||
         logline_has_control(v)) {
         logline_quote(out, v);
     } else {
         buf_put(out, v);
     }
+    buf_drop(&valid);
 }
 
 // Keeps a message on its line, into out: line breaks become " | ", tabs spaces, other control
@@ -469,7 +495,9 @@ static void logline_one_line(str text, struct buf *out) {
             buf_put(&flat, STR(" | "));
         } else if (c == '\t') {
             buf_put_byte(&flat, ' ');
-        } else if (c == UINT32_MAX || !logline_is_control(c)) {
+        } else if (c == UINT32_MAX) {
+            logline_put_utf8(&flat, 0xfffdU); // as Go's strings.Map writes a byte that is no UTF-8
+        } else if (!logline_is_control(c)) {
             buf_put(&flat, str_slice(s, i, n));
         }
         i = logline_plus(i, n);
@@ -633,16 +661,9 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
     }
 done:
     if (ok) {
-        str r = buf_str(&raw);
-        for (size_t k = 0; k < r.len;) {
-            uint32_t c;
-            size_t n = logline_decode(r, k, &c);
-            if (c == UINT32_MAX) {
-                buf_put(out, STR("\xef\xbf\xbd"));
-            } else {
-                buf_put(out, str_slice(r, k, n));
-            }
-            k = logline_plus(k, n);
+        // What the escapes spell, a \x80 that is no UTF-8 included, as Go's strconv.Unquote.
+        if (raw.len > 0) {
+            buf_put(out, buf_str(&raw));
         }
         *len = i;
     }
@@ -771,7 +792,8 @@ STATUS enum status logline_parse(str line, struct logline_entry *entry, struct e
     } else {
         size_t end = logline_first_field(rest);
         str message = str_slice(rest, 0, end);
-        while (message.len > 0 && message.ptr[logline_minus(message.len, 1)] == ' ') {
+        // One space, the one before the fields, as Go's strings.TrimSuffix.
+        if (message.len > 0 && message.ptr[logline_minus(message.len, 1)] == ' ') {
             message.len--;
         }
         buf_put(&entry->message, message);

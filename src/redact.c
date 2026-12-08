@@ -97,8 +97,10 @@ static void redact_one(size_t i, str in, struct buf *out) {
             return;
         }
         if (rc != PCRE2_ERROR_NOMEMORY) {
-            // A match that can't finish (its limits) leaves the text as it was, as no match does.
-            buf_put(out, in);
+            // A search that can't finish (PCRE2's match, heap or depth limit; Go's RE2 has none)
+            // can't say the text holds no credential, so none of it is kept: the marker stands for
+            // all of it.
+            buf_put(out, STR(LOGLINE_MARKER));
             return;
         }
         size = got;

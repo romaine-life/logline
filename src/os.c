@@ -85,11 +85,43 @@ bool logline_os_rename(str from, str to) {
     return ok;
 }
 
+static bool os_separator(wchar_t c) {
+    return c == L'\\' || c == L'/';
+}
+
+// Where the folders that can be made start in w: past \\?\ or \\.\, and past a UNC path's
+// server and share (\\server\share\, \\?\UNC\server\share\), which are no folders to make.
+static size_t os_first_folder(const wchar_t *w) {
+    size_t len = wcslen(w), i = 0;
+    bool unc = false;
+    if (len >= 4 && os_separator(w[0]) && os_separator(w[1]) && (w[2] == L'?' || w[2] == L'.') &&
+        os_separator(w[3])) {
+        i = 4;
+        if (len - i >= 4 && (w[i] == L'U' || w[i] == L'u') && (w[i + 1] == L'N' || w[i + 1] == L'n') &&
+            (w[i + 2] == L'C' || w[i + 2] == L'c') && os_separator(w[i + 3])) {
+            i += 4;
+            unc = true;
+        }
+    } else if (len >= 2 && os_separator(w[0]) && os_separator(w[1])) {
+        i = 2;
+        unc = true;
+    }
+    for (size_t part = 0; unc && part < 2; part++) {
+        while (i < len && !os_separator(w[i])) {
+            i++;
+        }
+        if (i < len) {
+            i++;
+        }
+    }
+    return i < 1 ? 1 : i;
+}
+
 bool logline_os_make_dirs(str path) {
     size_t count;
     wchar_t *w = os_wide(path, &count);
     bool ok = true;
-    for (size_t i = 1; i + 1 < count && ok; i++) {
+    for (size_t i = os_first_folder(w); i + 1 < count && ok; i++) {
         if ((w[i] == L'\\' || w[i] == L'/') && w[i - 1] != L':') {
             wchar_t keep = w[i];
             w[i] = L'\0';
@@ -239,6 +271,7 @@ struct logline_time logline_os_now(void) {
     struct tm local;
     struct tm utc;
     int32_t offset = 0;
+    tzset(); // localtime_r needn't read the zone itself (POSIX)
     if (localtime_r(&now.tv_sec, &local) != nullptr && gmtime_r(&now.tv_sec, &utc) != nullptr) {
         offset = os_offset(&local, &utc);
     }
@@ -283,12 +316,12 @@ bool logline_os_make_dirs(str path) {
     for (size_t i = 1; i + 1 < tmp.len && ok; i++) {
         if (tmp.ptr[i] == '/') {
             tmp.ptr[i] = '\0';
-            ok = mkdir(tmp.ptr, 0777) == 0 || errno == EEXIST;
+            ok = mkdir(tmp.ptr, 0700) == 0 || errno == EEXIST;
             tmp.ptr[i] = '/';
         }
     }
     if (ok) {
-        ok = mkdir(tmp.ptr, 0777) == 0 || errno == EEXIST;
+        ok = mkdir(tmp.ptr, 0700) == 0 || errno == EEXIST;
     }
     buf_drop(&tmp);
     return ok;
@@ -297,7 +330,7 @@ bool logline_os_make_dirs(str path) {
 static bool os_write(str path, str bytes, int flags) {
     struct buf tmp;
     buf_init(&tmp, alloc_heap());
-    int fd = open(os_z(path, &tmp), O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0666);
+    int fd = open(os_z(path, &tmp), O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0600);
     buf_drop(&tmp);
     if (fd < 0) {
         return false;
