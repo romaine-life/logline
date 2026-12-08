@@ -187,7 +187,7 @@ static void bytes_that_arent_utf8_and_spaces_as_go_has_them(void) {
     logline_entry_drop(&e);
 
     LOGLINE_CHECK(logline_parse(STR("2026-11-25T10:30:43.123Z pid=1 info hello   k=v"), &e, &err) == status_ok);
-    LOGLINE_CHECK(str_eq(buf_str(&e.message), STR("hello  ")));
+    LOGLINE_CHECK(str_eq(buf_str(&e.message), STR("hello ")));  // the space before k= goes, the rest stay
     logline_entry_drop(&e);
 }
 
