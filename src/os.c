@@ -146,8 +146,12 @@ bool logline_os_read(str path, struct buf *out) {
     }
     char chunk[65536];
     DWORD got;
-    bool ok;
-    while ((ok = ReadFile(f, chunk, sizeof chunk, &got, nullptr) != 0) && got > 0) {
+    bool ok = true;
+    for (;;) {
+        ok = ReadFile(f, chunk, sizeof chunk, &got, nullptr) != 0;
+        if (!ok || got == 0) {
+            break;
+        }
         buf_put(out, (str){chunk, got});
     }
     CloseHandle(f);

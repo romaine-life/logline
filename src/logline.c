@@ -3,17 +3,38 @@
 // programs wrote, so this file is counter code (kb c-world-zones-and-rules).
 #include "logline_os.h"
 
+#include <stdckdint.h>
 #include <string.h>
+
+// ---- sizes ----
+
+// a + b and a - b on sizes, checked (kb c-world-zones-and-rules): the indexes here stay within
+// the text's length, so an overflow is a bug and faults.
+static size_t logline_plus(size_t a, size_t b) {
+    size_t r;
+    if (ckd_add(&r, a, b)) {
+        fault("logline: %zu + %zu overflows", a, b);
+    }
+    return r;
+}
+
+static size_t logline_minus(size_t a, size_t b) {
+    size_t r;
+    if (ckd_sub(&r, a, b)) {
+        fault("logline: %zu - %zu is below zero", a, b);
+    }
+    return r;
+}
 
 // ---- UTF-8 ----
 
 // The character at s[i]: its code point in *cp and its length; a byte that starts no valid
 // sequence is length 1 with *cp UINT32_MAX.
 static size_t logline_decode(str s, size_t i, uint32_t *cp) {
-    size_t left = s.len - i;
+    size_t left = logline_minus(s.len, i);
     unsigned char b[4] = {0};
     for (size_t k = 0; k < 4 && k < left; k++) {
-        b[k] = (unsigned char)s.ptr[i + k];
+        b[k] = (unsigned char)s.ptr[logline_plus(i, k)];
     }
     *cp = UINT32_MAX;
     if (b[0] < 0x80) {
@@ -35,10 +56,10 @@ static size_t logline_decode(str s, size_t i, uint32_t *cp) {
         return 1;
     }
     for (size_t k = 1; k < n; k++) {
-        if ((b[k] & 0xc0) != 0x80) {
+        if ((b[k] & 0xc0U) != 0x80U) {
             return 1;
         }
-        c = (c << 6) | (b[k] & 0x3fu);
+        c = (c << 6U) | (b[k] & 0x3fU);
     }
     if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) {
         return 1;
@@ -51,17 +72,17 @@ static void logline_put_utf8(struct buf *out, uint32_t c) {
     if (c < 0x80) {
         buf_put_byte(out, (char)c);
     } else if (c < 0x800) {
-        buf_put_byte(out, (char)(0xc0 | (c >> 6)));
-        buf_put_byte(out, (char)(0x80 | (c & 0x3f)));
+        buf_put_byte(out, (char)(0xc0U | (c >> 6U)));
+        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
     } else if (c < 0x10000) {
-        buf_put_byte(out, (char)(0xe0 | (c >> 12)));
-        buf_put_byte(out, (char)(0x80 | ((c >> 6) & 0x3f)));
-        buf_put_byte(out, (char)(0x80 | (c & 0x3f)));
+        buf_put_byte(out, (char)(0xe0U | (c >> 12U)));
+        buf_put_byte(out, (char)(0x80U | ((c >> 6U) & 0x3fU)));
+        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
     } else {
-        buf_put_byte(out, (char)(0xf0 | (c >> 18)));
-        buf_put_byte(out, (char)(0x80 | ((c >> 12) & 0x3f)));
-        buf_put_byte(out, (char)(0x80 | ((c >> 6) & 0x3f)));
-        buf_put_byte(out, (char)(0x80 | (c & 0x3f)));
+        buf_put_byte(out, (char)(0xf0U | (c >> 18U)));
+        buf_put_byte(out, (char)(0x80U | ((c >> 12U) & 0x3fU)));
+        buf_put_byte(out, (char)(0x80U | ((c >> 6U) & 0x3fU)));
+        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
     }
 }
 
@@ -152,18 +173,18 @@ static void logline_go_quote(struct buf *out, str s) {
                 break;
             }
         }
-        i += n;
+        i = logline_plus(i, n);
     }
     buf_put_byte(out, '"');
 }
 
 // err's text: before, s as Go's %q writes it, then after.
-static void logline_fail_quoted(struct error *err, const char *before, str s, const char *after) {
+static void logline_fail_quoted(struct error *err, str before, str s, str after) {
     struct buf b;
     buf_init(&b, alloc_heap());
-    buf_put(&b, str_from(before));
+    buf_put(&b, before);
     logline_go_quote(&b, s);
-    buf_put(&b, str_from(after));
+    buf_put(&b, after);
     error_set(err, "%.*s", (int)b.len, b.ptr);
     buf_drop(&b);
 }
@@ -176,7 +197,7 @@ STATUS enum status logline_level_parse(str s, enum logline_level *level, struct 
     } else if (str_eq(s, STR("error"))) {
         *level = logline_level_error;
     } else {
-        logline_fail_quoted(err, "level ", s, " isn't info, warn or error");
+        logline_fail_quoted(err, STR("level "), s, STR(" isn't info, warn or error"));
         return status_failed;
     }
     return status_ok;
@@ -225,11 +246,12 @@ static void logline_put_time(struct buf *out, struct logline_time t) {
 }
 
 static bool logline_digits(str s, size_t at, size_t n, int64_t *v) {
-    if (at + n > s.len) {
+    size_t end = logline_plus(at, n);
+    if (end > s.len) {
         return false;
     }
     *v = 0;
-    for (size_t i = at; i < at + n; i++) {
+    for (size_t i = at; i < end; i++) {
         if (s.ptr[i] < '0' || s.ptr[i] > '9') {
             return false;
         }
@@ -276,12 +298,13 @@ bool logline_parse_rfc3339(str s, struct logline_time *t) {
         i++;
     } else if (i < s.len && (s.ptr[i] == '+' || s.ptr[i] == '-')) {
         int64_t oh, om;
-        if (!logline_digits(s, i + 1, 2, &oh) || i + 3 >= s.len || s.ptr[i + 3] != ':' ||
-            !logline_digits(s, i + 4, 2, &om) || oh > 23 || om > 59) {
+        size_t colon = logline_plus(i, 3);
+        if (!logline_digits(s, logline_plus(i, 1), 2, &oh) || colon >= s.len || s.ptr[colon] != ':' ||
+            !logline_digits(s, logline_plus(i, 4), 2, &om) || oh > 23 || om > 59) {
             return false;
         }
         offset = (oh * 3600 + om * 60) * (s.ptr[i] == '-' ? -1 : 1);
-        i += 6;
+        i = logline_plus(i, 6);
     } else {
         return false;
     }
@@ -377,7 +400,7 @@ static void logline_quote(struct buf *out, str s) {
             }
             break;
         }
-        i += n;
+        i = logline_plus(i, n);
     }
     buf_put_byte(out, '"');
 }
@@ -385,7 +408,7 @@ static void logline_quote(struct buf *out, str s) {
 static bool logline_has_control(str s) {
     for (size_t i = 0; i < s.len;) {
         uint32_t c;
-        i += logline_decode(s, i, &c);
+        i = logline_plus(i, logline_decode(s, i, &c));
         if (c != UINT32_MAX && logline_is_control(c)) {
             return true;
         }
@@ -421,7 +444,7 @@ static void logline_one_line(str text, struct buf *out) {
     for (size_t i = 0; i < text.len; i++) {
         if (text.ptr[i] == '\r') {
             buf_put_byte(&unix, '\n');
-            if (i + 1 < text.len && text.ptr[i + 1] == '\n') {
+            if (logline_plus(i, 1) < text.len && text.ptr[logline_plus(i, 1)] == '\n') {
                 i++;
             }
         } else {
@@ -432,9 +455,9 @@ static void logline_one_line(str text, struct buf *out) {
     // characters go.
     str s = buf_str(&unix);
     while (s.len > 0 && s.ptr[0] == '\n') {
-        s = str_slice(s, 1, s.len - 1);
+        s = str_slice(s, 1, logline_minus(s.len, 1));
     }
-    while (s.len > 0 && s.ptr[s.len - 1] == '\n') {
+    while (s.len > 0 && s.ptr[logline_minus(s.len, 1)] == '\n') {
         s.len--;
     }
     struct buf flat;
@@ -449,7 +472,7 @@ static void logline_one_line(str text, struct buf *out) {
         } else if (c == UINT32_MAX || !logline_is_control(c)) {
             buf_put(&flat, str_slice(s, i, n));
         }
-        i += n;
+        i = logline_plus(i, n);
     }
     // Unicode white space at either end goes, as the Rust's trim.
     str f = buf_str(&flat);
@@ -460,21 +483,21 @@ static void logline_one_line(str text, struct buf *out) {
         if (c == UINT32_MAX || !logline_is_space(c)) {
             break;
         }
-        start += n;
+        start = logline_plus(start, n);
     }
     while (end > start) {
-        size_t back = end - 1;
-        while (back > start && ((unsigned char)f.ptr[back] & 0xc0) == 0x80) {
+        size_t back = logline_minus(end, 1);
+        while (back > start && ((unsigned char)f.ptr[back] & 0xc0U) == 0x80U) {
             back--;
         }
         uint32_t c;
         size_t n = logline_decode(f, back, &c);
-        if (back + n != end || c == UINT32_MAX || !logline_is_space(c)) {
+        if (logline_plus(back, n) != end || c == UINT32_MAX || !logline_is_space(c)) {
             break;
         }
         end = back;
     }
-    buf_put(out, str_slice(f, start, end - start));
+    buf_put(out, str_slice(f, start, logline_minus(end, start)));
     buf_drop(&flat);
     buf_drop(&unix);
 }
@@ -544,11 +567,11 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
             i++;
             continue;
         }
-        if (i + 1 >= s.len) {
+        if (logline_plus(i, 1) >= s.len) {
             break;
         }
-        char e = s.ptr[i + 1];
-        i += 2;
+        char e = s.ptr[logline_plus(i, 1)];
+        i = logline_plus(i, 2);
         int simple = e == 'a'    ? '\a'
                      : e == 'b'  ? '\b'
                      : e == 'f'  ? '\f'
@@ -565,18 +588,18 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
         }
         size_t digits = e == 'x' ? 2 : e == 'u' ? 4 : e == 'U' ? 8 : 0;
         if (digits > 0) {
-            if (i + digits > s.len) {
+            if (logline_plus(i, digits) > s.len) {
                 goto done;
             }
             uint32_t v = 0;
             for (size_t k = 0; k < digits; k++) {
-                int h = logline_hex(s.ptr[i + k]);
+                int h = logline_hex(s.ptr[logline_plus(i, k)]);
                 if (h < 0) {
                     goto done;
                 }
                 v = v * 16 + (uint32_t)h;
             }
-            i += digits;
+            i = logline_plus(i, digits);
             if (e == 'x') {
                 buf_put_byte(&raw, (char)v);
             } else {
@@ -588,18 +611,18 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
             continue;
         }
         if (e >= '0' && e <= '7') {
-            if (i + 2 > s.len) {
+            if (logline_plus(i, 2) > s.len) {
                 goto done;
             }
             uint32_t v = (uint32_t)(e - '0');
             for (size_t k = 0; k < 2; k++) {
-                char o = s.ptr[i + k];
+                char o = s.ptr[logline_plus(i, k)];
                 if (o < '0' || o > '7') {
                     goto done;
                 }
                 v = v * 8 + (uint32_t)(o - '0');
             }
-            i += 2;
+            i = logline_plus(i, 2);
             if (v > 255) {
                 goto done;
             }
@@ -619,7 +642,7 @@ done:
             } else {
                 buf_put(out, str_slice(r, k, n));
             }
-            k += n;
+            k = logline_plus(k, n);
         }
         *len = i;
     }
@@ -633,7 +656,7 @@ static size_t logline_first_field(str s) {
         if (s.ptr[i] != ' ') {
             continue;
         }
-        str rest = str_slice(s, i + 1, s.len);
+        str rest = str_slice(s, logline_plus(i, 1), s.len);
         str word = str_slice(rest, 0, str_find(rest, STR(" ")));
         size_t eq = str_find(word, STR("="));
         if (eq < word.len && logline_valid_key(str_slice(word, 0, eq))) {
@@ -648,7 +671,7 @@ static bool logline_split(str s, char sep, str *head, str *tail) {
     for (size_t i = 0; i < s.len; i++) {
         if (s.ptr[i] == sep) {
             *head = str_slice(s, 0, i);
-            *tail = str_slice(s, i + 1, s.len);
+            *tail = str_slice(s, logline_plus(i, 1), s.len);
             return true;
         }
     }
@@ -680,7 +703,10 @@ static bool logline_parse_u32(str s, uint32_t *v) {
 static void logline_entry_push(struct logline_entry *e, str key, const struct buf *value) {
     struct allocator *a = alloc_heap();
     if (e->count == e->cap) {
-        size_t cap = e->cap == 0 ? 4 : e->cap * 2;
+        size_t cap = 4;
+        if (e->cap != 0 && ckd_mul(&cap, e->cap, 2)) {
+            fault("logline: %zu fields overflow", e->cap);
+        }
         e->fields = e->fields == nullptr ? ALLOC(a, struct logline_entry_field, cap)
                                          : ALLOC_RESIZE(a, e->fields, e->cap, cap);
         e->cap = cap;
@@ -713,7 +739,7 @@ STATUS enum status logline_parse(str line, struct logline_entry *entry, struct e
         return status_failed;
     }
     if (!logline_parse_time(stamp, &entry->time)) {
-        logline_fail_quoted(err, "time ", stamp, " isn't RFC 3339 with milliseconds and a zone");
+        logline_fail_quoted(err, STR("time "), stamp, STR(" isn't RFC 3339 with milliseconds and a zone"));
         return status_failed;
     }
     str pid;
@@ -745,7 +771,7 @@ STATUS enum status logline_parse(str line, struct logline_entry *entry, struct e
     } else {
         size_t end = logline_first_field(rest);
         str message = str_slice(rest, 0, end);
-        while (message.len > 0 && message.ptr[message.len - 1] == ' ') {
+        while (message.len > 0 && message.ptr[logline_minus(message.len, 1)] == ' ') {
             message.len--;
         }
         buf_put(&entry->message, message);
@@ -756,14 +782,14 @@ STATUS enum status logline_parse(str line, struct logline_entry *entry, struct e
     enum status got = status_ok;
     while (rest.len > 0) {
         if (rest.ptr[0] != ' ') {
-            logline_fail_quoted(err, "junk after the message: ", rest, "");
+            logline_fail_quoted(err, STR("junk after the message: "), rest, STR(""));
             got = status_failed;
             break;
         }
         rest = str_slice(rest, 1, rest.len);
         str key, val;
         if (!logline_split(rest, '=', &key, &val) || !logline_valid_key(key)) {
-            logline_fail_quoted(err, "field ", rest, " isn't key=value");
+            logline_fail_quoted(err, STR("field "), rest, STR(" isn't key=value"));
             got = status_failed;
             break;
         }
