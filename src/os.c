@@ -11,9 +11,6 @@
 
 #ifdef _WIN32
 
-#ifndef WIN32_LEAN_AND_MEAN // Ammon passes it (checker-3); the guard goes with c-checker's feature-macro rule
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
 
 // path as a zero-terminated UTF-16 string, grabbed from the heap; *count is what to drop.
@@ -258,7 +255,7 @@ uint32_t logline_os_pid(void) {
 }
 
 // The local zone's offset at a moment, from its local and UTC wall times: POSIX 2008 has no
-// tm_gmtoff (glibc shows it only beside _DEFAULT_SOURCE, which the house refuses). The two dates
+// tm_gmtoff, so the offset comes from POSIX alone. The two dates
 // are at most a day apart, so a year boundary between them is one day either way.
 static int32_t os_offset(const struct tm *local, const struct tm *utc) {
     int days = local->tm_year != utc->tm_year ? (local->tm_year > utc->tm_year ? 1 : -1)
