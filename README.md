@@ -69,9 +69,9 @@ What a later port relies on:
 - **Parsing** gives a `struct logline_entry` whose message and fields are its own `struct buf`s;
   `logline_entry_drop` gives them back, after a failed parse too.
 - **`logline_redact(text, out)`** appends the masked text to a `struct buf`. Its patterns are
-  PCRE2's, compiled once for the process's life by PCRE2 itself: never dropped, so not through the
-  allocator, whose test builds list what is live at exit. Each call's own PCRE2 memory (the match
-  data and its heap frames) comes from the allocator, through
+  PCRE2's, compiled once for the process's life from ix/base's process allocator (a test build
+  lists them at exit as kept, not leaked); each call's own PCRE2 memory (the match data and its heap
+  frames) comes from the heap. Both go through
   [ix/pcre2-world](https://forgejo.romaine.life/ix/pcre2-world) (kb c-world-memory-model).
 - **Outside code** (`uses`): PCRE2, and yyjson for the tests, by their names on the world's list
   (ix/ix `release/outside.pin`), which pins and configures them for every component.

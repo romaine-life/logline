@@ -51,21 +51,26 @@ static const struct {
 
 enum : size_t { redact_count = sizeof redact_secrets / sizeof redact_secrets[0] };
 
-// The patterns, compiled once for the process's life, as the Rust's LazyLock kept them. Never
-// dropped, so PCRE2 allocates them itself rather than through the allocator, whose test builds
-// list what is live at exit. Each redaction's own memory (its match data and heap frames) does go
-// through the allocator, by ix/pcre2-world's context (kb c-world-memory-model).
+// The patterns, compiled once for the process's life, as the Rust's LazyLock kept them, from ix/base's
+// process allocator (a test build lists them at exit as kept, not leaked). Each redaction's own memory
+// (its match data and heap frames) comes from the heap. Both go through ix/pcre2-world's context (kb
+// c-world-memory-model).
 static pcre2_code *redact_compiled[redact_count];
 static atomic_int redact_state; // 0 not yet, 1 compiling, 2 ready
 
 static void redact_compile(void) {
     int expected = 0;
     if (atomic_compare_exchange_strong(&redact_state, &expected, 1)) {
+        pcre2_general_context *kept = pcre2_world_context(alloc_process());
+        pcre2_compile_context *compiling = pcre2_compile_context_create(kept);
+        if (compiling == nullptr) {
+            fault("logline: no memory to compile the credential patterns");
+        }
         for (size_t i = 0; i < redact_count; i++) {
             int code;
             PCRE2_SIZE offset;
             redact_compiled[i] = pcre2_compile((PCRE2_SPTR)redact_secrets[i].pattern, PCRE2_ZERO_TERMINATED, 0, &code,
-                                               &offset, nullptr);
+                                               &offset, compiling);
             if (redact_compiled[i] == nullptr) {
                 PCRE2_UCHAR message[256];
                 pcre2_get_error_message(code, message, sizeof message);
@@ -73,6 +78,9 @@ static void redact_compile(void) {
                       (const char *)message);
             }
         }
+        // The patterns keep the context's functions; the contexts themselves are done with.
+        pcre2_compile_context_free(compiling);
+        pcre2_general_context_free(kept);
         atomic_store(&redact_state, 2);
         return;
     }
