@@ -1,0 +1,113 @@
+// The home estate's one log line (at-home-tools docs/app-logs.md, AHT-204), written and read as
+// the Go package at the repository's root does; both run testdata/golden.json:
+//
+//     2026-11-25T10:30:43.123-08:00 pid=47672 warn download stalled step=tools took=41.2s
+//
+// The time (RFC 3339, milliseconds, the local zone's offset), the process id, the level (info,
+// warn or error), the message, then key=value fields. A message holding '=', starting with a
+// quote, or empty is written quoted, so the first word with '=' always starts the fields; a value
+// holding a space, quote, '=' or control character is quoted, with Go's escapes.
+//
+// A struct logline_logger appends lines to a file, opening and closing it for each line so
+// log-ship sees every line at once, and moves the file to <name>.old past 1 MiB. logline_parse
+// reads a line back. logline_redact masks what looks like a credential.
+#ifndef LOGLINE_H
+#define LOGLINE_H
+
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "base.h"
+
+// How much a line matters.
+enum logline_level : uint8_t {
+    logline_level_info,
+    logline_level_warn,
+    logline_level_error,
+};
+
+// "info", "warn" or "error".
+str logline_level_name(enum logline_level level);
+// A level from its name; status_failed with "level \"x\" isn't info, warn or error".
+STATUS enum status logline_level_parse(str s, enum logline_level *level, struct error *err);
+
+// The size past which a log file moves to <name>.old and starts again.
+#define LOGLINE_LIMIT ((uint64_t)1 << 20)
+
+// A moment with the offset it is written in: the Rust's DateTime<FixedOffset>.
+struct logline_time {
+    int64_t seconds;    // since 1970-01-01T00:00:00Z
+    int32_t nanos;      // 0 to 999,999,999
+    int32_t offset;     // the zone's offset east of UTC, in seconds
+};
+
+// Now, in the local zone's offset.
+struct logline_time logline_now(void);
+
+// One key=value field. A value is text: the caller formats a number or a duration first, as the
+// Rust's Display did.
+struct logline_field {
+    str key;
+    str value;
+};
+
+// One line, without its newline, appended to out.
+void logline_format(struct buf *out, struct logline_time t, uint32_t pid, enum logline_level level, str msg,
+                    const struct logline_field *fields, size_t count);
+
+// A parsed line: its message and fields are its own, given back by logline_entry_drop.
+struct logline_entry {
+    struct logline_time time;
+    uint32_t pid;
+    enum logline_level level;
+    struct buf message;
+    struct logline_entry_field {
+        struct buf key;
+        struct buf value;
+    } *fields;
+    size_t count;
+    size_t cap;
+};
+
+// Reads a line written by logline_format (without its newline) into entry, or says in err what
+// doesn't fit the standard, in the Go package's words. entry needs logline_entry_drop either way.
+STATUS enum status logline_parse(str line, struct logline_entry *entry, struct error *err);
+void logline_entry_drop(struct logline_entry *entry);
+
+// A log file. Its calls never fail: a log that can't be written is skipped, since what failed is
+// still on the program's screen or exit code. Never log a secret: every home PC's everyday NAS
+// sign-in can read the pile. Safe to log to from several threads.
+struct logline_logger {
+    struct buf path; // empty for none
+    atomic_flag busy;
+};
+
+// The log of the program named app: %LOCALAPPDATA%\<app>\<app>.log on Windows (the user's cache
+// directory elsewhere), or the path in the environment variable override_var when it is set,
+// which tests use to keep their lines out of the pile.
+void logline_open(struct logline_logger *log, str app, str override_var);
+// A log at path.
+void logline_open_file(struct logline_logger *log, str path);
+// Gives back what the logger holds.
+void logline_close(struct logline_logger *log);
+// The file the logger appends to; empty for none.
+str logline_path(const struct logline_logger *log);
+
+// Writes one line at level.
+void logline_log(struct logline_logger *log, enum logline_level level, str msg, const struct logline_field *fields,
+                 size_t count);
+void logline_info(struct logline_logger *log, str msg, const struct logline_field *fields, size_t count);
+void logline_warn(struct logline_logger *log, str msg, const struct logline_field *fields, size_t count);
+void logline_error(struct logline_logger *log, str msg, const struct logline_field *fields, size_t count);
+
+// What logline_redact writes in place of a credential.
+#define LOGLINE_MARKER "***"
+
+// text with what looks like a credential replaced by LOGLINE_MARKER, the rest kept, appended to
+// out. Pass it any field or message holding text from outside the program before logging it: a
+// command's output or arguments, another tool's error text, a URL, a header. Every home PC's
+// everyday NAS sign-in can read the pile.
+void logline_redact(str text, struct buf *out);
+
+#endif

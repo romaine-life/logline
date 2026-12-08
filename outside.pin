@@ -1,0 +1,65 @@
+# logline's outside code (kb c-world-outside-code), compiled by Ammon from vendored source.
+
+# PCRE2 10.45: the world's regex, for redact's credential shapes. Its configure step's two
+# renames are made by the pin (pcre2.h.generic, pcre2_chartables.c.dist), and its config.h's
+# settings are flags. No JIT, no Unicode support: the patterns match bytes.
+pcre2 url https://artifacts.home.romaine.life/general/github/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.gz
+pcre2 sha256 0e138387df7835d7403b8351e2226c1377da804e0737db0e071b48f07c9d12ee
+pcre2 root pcre2-10.45
+pcre2 include src
+pcre2 as src/pcre2.h.generic src/pcre2.h
+pcre2 as src/pcre2_chartables.c.dist src/pcre2_chartables.c
+pcre2 source src/pcre2_auto_possess.c
+pcre2 source src/pcre2_chkdint.c
+pcre2 source src/pcre2_chartables.c
+pcre2 source src/pcre2_compile.c
+pcre2 source src/pcre2_compile_class.c
+pcre2 source src/pcre2_config.c
+pcre2 source src/pcre2_context.c
+pcre2 source src/pcre2_convert.c
+pcre2 source src/pcre2_dfa_match.c
+pcre2 source src/pcre2_error.c
+pcre2 source src/pcre2_extuni.c
+pcre2 source src/pcre2_find_bracket.c
+pcre2 source src/pcre2_jit_compile.c
+pcre2 source src/pcre2_maketables.c
+pcre2 source src/pcre2_match.c
+pcre2 source src/pcre2_match_data.c
+pcre2 source src/pcre2_newline.c
+pcre2 source src/pcre2_ord2utf.c
+pcre2 source src/pcre2_pattern_info.c
+pcre2 source src/pcre2_script_run.c
+pcre2 source src/pcre2_serialize.c
+pcre2 source src/pcre2_string_utils.c
+pcre2 source src/pcre2_study.c
+pcre2 source src/pcre2_substitute.c
+pcre2 source src/pcre2_substring.c
+pcre2 source src/pcre2_tables.c
+pcre2 source src/pcre2_ucd.c
+pcre2 source src/pcre2_valid_utf.c
+pcre2 source src/pcre2_xclass.c
+pcre2 flag -DPCRE2_CODE_UNIT_WIDTH=8
+pcre2 flag -DPCRE2_STATIC
+pcre2 flag -DPCRE2_EXPORT=
+pcre2 flag -DLINK_SIZE=2
+pcre2 flag -DHEAP_LIMIT=20000000
+pcre2 flag -DMATCH_LIMIT=10000000
+pcre2 flag -DMATCH_LIMIT_DEPTH=10000000
+pcre2 flag -DMAX_NAME_COUNT=10000
+pcre2 flag -DMAX_NAME_SIZE=128
+pcre2 flag -DMAX_VARLOOKBEHIND=255
+pcre2 flag -DNEWLINE_DEFAULT=2
+pcre2 flag -DPARENS_NEST_LIMIT=250
+pcre2 flag -DHAVE_MEMMOVE=1
+pcre2 flag -DHAVE_STDINT_H=1
+pcre2 flag -DHAVE_INTTYPES_H=1
+pcre2 flag -DHAVE_LIMITS_H=1
+pcre2 flag -DHAVE_STRING_H=1
+pcre2 flag -DHAVE_STDLIB_H=1
+
+# yyjson 0.12.0, for the tests: testdata/golden.json and redact.json.
+yyjson url https://artifacts.home.romaine.life/general/github/ibireme/yyjson/archive/refs/tags/0.12.0.tar.gz
+yyjson sha256 b16246f617b2a136c78d73e5e2647c6f1de1313e46678062985bdcf1f40bb75d
+yyjson root yyjson-0.12.0
+yyjson include src
+yyjson source src/yyjson.c

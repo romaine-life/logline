@@ -1,0 +1,124 @@
+// Masking credentials: the estate's one list of credential shapes, the Go package's `secrets`
+// exactly (every implementation runs testdata/redact.json). Each keeps the text that names the
+// credential and replaces the credential itself.
+//
+// The patterns are PCRE2's (kb c-world-outside-code: PCRE2 is the world's regex), matched on
+// bytes, not UTF-8 characters: classes are spelled out in ASCII, and \b is the ASCII word
+// boundary, as the Rust wrote (?-u:\b). A known difference from the Rust's Unicode case folding:
+// (?i) here folds ASCII only, so the Kelvin sign is no 'k'.
+#include "logline_os.h"
+
+#include <stdatomic.h>
+
+#define PCRE2_CODE_UNIT_WIDTH 8
+#define PCRE2_STATIC
+#include <pcre2.h>
+
+static const struct {
+    const char *pattern;
+    const char *with;
+} redact_secrets[] = {
+    // A URL's query parameter: ?code=, &sig=, &access_token= and the like.
+    {"(?i)([?&](?:code|state|sig|signature|token|access_token|id_token|refresh_token|client_secret|password|passwd|"
+     "secret|key|api_key|apikey|x-goog-signature|x-amz-signature)=)[^&\\t\\n\\f\\r \"']+",
+     "${1}" LOGLINE_MARKER},
+    // An Authorization header, with or without its scheme.
+    {"(?i)(authorization:[\\t\\n\\f\\r ]*(?:bearer|token|basic)?[\\t\\n\\f\\r ]*)[^\\t\\n\\f\\r '\"]+",
+     "${1}" LOGLINE_MARKER},
+    {"(?i)(bearer[\\t\\n\\f\\r ]+)[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER},
+    {"(?i)\\b(basic[\\t\\n\\f\\r ]+)[a-z0-9._~+/=-]{8,}", "${1}" LOGLINE_MARKER},
+    // NAME=value and "name": "value", for the names credentials go by.
+    {"(?i)\\b((?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|pat|bw_session)\"?"
+     "[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*\"?)[^\\t\\n\\f\\r '\"&]+",
+     "${1}" LOGLINE_MARKER},
+    // Any name ending in token or _secret, code_verifier and authorization, also in single
+    // quotes, keeping an Authorization scheme; a value of digits alone stays.
+    {"(?i)\\b((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)[\"']?[\\t\\n\\f\\r ]*[=:]"
+     "[\\t\\n\\f\\r ]*[\"']?(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]+)?)[^\\t\\n\\f\\r '\"&,;}]*"
+     "[^\\t\\n\\f\\r '\"&,;}0-9][^\\t\\n\\f\\r '\"&,;}]*",
+     "${1}" LOGLINE_MARKER},
+    // A Cookie or Set-Cookie value, every cookie in it, to the end of the line or quote.
+    {"(?i)\\b((?:set-)?cookie[\"']?[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"][^\\n\\r'\"]*",
+     "${1}" LOGLINE_MARKER},
+    // A command's flag: --token x, --password=x.
+    {"(?i)(--(?:token|password|secret|api-key|client-secret)[= ])[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER},
+    // The user and password in a URL.
+    {"(://)[^/@\\t\\n\\f\\r '\"]+@", "${1}" LOGLINE_MARKER "@"},
+    // A JWT: three parts, or two long ones.
+    {"eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}", LOGLINE_MARKER},
+    // GitHub tokens, and OpenBao's (hvs., hvb., s., b.).
+    {"\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", LOGLINE_MARKER},
+    {"\\b(?:hvs|hvb|s|b)\\.[A-Za-z0-9_-]{24,}\\b", LOGLINE_MARKER},
+};
+
+enum : size_t { redact_count = sizeof redact_secrets / sizeof redact_secrets[0] };
+
+// The patterns, compiled once for the process's life, as the Rust's LazyLock kept them. PCRE2
+// allocates them itself: an outside library's own memory, which LeakSanitizer watches on Linux
+// (kb c-world-verification), not the house allocator.
+static pcre2_code *redact_compiled[redact_count];
+static atomic_int redact_state; // 0 not yet, 1 compiling, 2 ready
+
+static void redact_compile(void) {
+    int expected = 0;
+    if (atomic_compare_exchange_strong(&redact_state, &expected, 1)) {
+        for (size_t i = 0; i < redact_count; i++) {
+            int code;
+            PCRE2_SIZE offset;
+            redact_compiled[i] = pcre2_compile((PCRE2_SPTR)redact_secrets[i].pattern, PCRE2_ZERO_TERMINATED, 0, &code,
+                                               &offset, nullptr);
+            if (redact_compiled[i] == nullptr) {
+                PCRE2_UCHAR message[256];
+                pcre2_get_error_message(code, message, sizeof message);
+                fault("logline: credential pattern %zu doesn't compile at %zu: %s", i, (size_t)offset,
+                      (const char *)message);
+            }
+        }
+        atomic_store(&redact_state, 2);
+        return;
+    }
+    while (atomic_load(&redact_state) != 2) {
+    }
+}
+
+// in with every match of pattern i replaced, into out (emptied first).
+static void redact_one(size_t i, str in, struct buf *out) {
+    buf_clear(out);
+    PCRE2_SIZE size = in.len + in.len / 2 + 64;
+    for (;;) {
+        buf_reserve(out, size + 1);
+        PCRE2_SIZE got = size;
+        int rc = pcre2_substitute(redact_compiled[i], (PCRE2_SPTR)(in.len == 0 ? "" : in.ptr), in.len, 0,
+                                  PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, nullptr, nullptr,
+                                  (PCRE2_SPTR)redact_secrets[i].with, PCRE2_ZERO_TERMINATED, (PCRE2_UCHAR *)out->ptr,
+                                  &got);
+        if (rc >= 0) {
+            out->len = got;
+            return;
+        }
+        if (rc != PCRE2_ERROR_NOMEMORY) {
+            // A match that can't finish (its limits) leaves the text as it was, as no match does.
+            buf_put(out, in);
+            return;
+        }
+        size = got;
+    }
+}
+
+void logline_redact(str text, struct buf *out) {
+    redact_compile();
+    struct allocator *a = alloc_heap();
+    struct buf x, y;
+    buf_init(&x, a);
+    buf_init(&y, a);
+    buf_put(&x, text);
+    for (size_t i = 0; i < redact_count; i++) {
+        redact_one(i, buf_str(&x), &y);
+        struct buf swap = x;
+        x = y;
+        y = swap;
+    }
+    buf_put(out, buf_str(&x));
+    buf_drop(&y);
+    buf_drop(&x);
+}
