@@ -1,0 +1,6 @@
+# What logline's C uses (ORD-154): a world component as <owner/repo>, an outside library by its
+# name on the world's list (ix/ix release/outside.pin). No versions.
+ix/base
+ix/pcre2-world
+pcre2
+yyjson

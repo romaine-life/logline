@@ -35,16 +35,50 @@ defer log.Panic() // a crash is logged, then still ends the program
 svc := logline.New(os.Stdout) // a service: its platform ships stdout
 ```
 
-**Rust** (`logline`, by git tag):
+**C** (`include/logline.h`, a component of the ix world, ORD-129, ORD-149; it replaced the
+Rust crate, which is in this repository's history up to `5b07200`). A world component builds it
+in through Ammon (`--with logline=<checkout>`, beside ix/base):
 
-```toml
-logline = { git = "https://forgejo.romaine.life/ix/logline", tag = "v0.1.0" }
+```c
+#include "logline.h"
+
+struct logline_logger log;
+logline_logger_open(&log, log_path); // the path the world handed the role
+logline_warn(&log, STR("download stalled"),
+             (struct logline_field[]){{STR("step"), STR("tools")}, {STR("took"), took_text}}, 2);
+logline_close(&log);
 ```
 
-```rust
-let log = logline::Logger::open("tuimail", "TUIMAIL_LOG");
-log.warn("download stalled", &[("step", &"tools"), ("took", &took)]);
-```
+What a later port relies on:
+
+- **Its prefix is `logline_`** (`LOGLINE_` for macros), in the `prefix` file the house checker
+  reads. Strings are base's `str`; owned text is base's `struct buf`; failures are `STATUS enum
+  status` with base's `struct error`.
+- **A field's value is text:** the Rust took `&dyn Display`; a C caller formats a number or a
+  duration into a `str` first, as the Rust's `Display` would have written it.
+- **Levels** are `logline_level_info`, `logline_level_warn` and `logline_level_error`;
+  `logline_info`, `logline_warn` and `logline_error` are the calls.
+- **A logger owns its path** (`logline_logger_open`) and gives it back with
+  `logline_close`, so a test that opens one closes it before it exits (the allocator's leak
+  check). It is safe from several threads: a spin lock guards rotate-and-append until ix/platform
+  has a mutex in C (ORD-166's register).
+- **The world hands a role its log path** (kb world-owns-every-log): a role calls
+  `logline_logger_open` with it. logline reads no environment and guesses no folder (kb
+  c-world-strangers-enforced: only ix/platform reads the environment); the Rust's override
+  variable and %LOCALAPPDATA% lookup are gone.
+- **Parsing** gives a `struct logline_entry` whose message and fields are its own `struct buf`s;
+  `logline_entry_drop` gives them back, after a failed parse too.
+- **`logline_redact(text, out)`** appends the masked text to a `struct buf`. Its patterns are
+  PCRE2's, compiled once for the process's life from ix/base's process allocator (a test build
+  lists them at exit as kept, not leaked); each call's own PCRE2 memory (the match data and its heap
+  frames) comes from the heap. Both go through
+  [ix/pcre2-world](https://forgejo.romaine.life/ix/pcre2-world) (kb c-world-memory-model).
+- **Outside code** (`uses`): PCRE2, and yyjson for the tests, by their names on the world's list
+  (ix/ix `release/outside.pin`), which pins and configures them for every component.
+- **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an
+  exception to kb c-world-platforms): the process id, the clock and the local offset, the
+  environment, and the file's size, move, folder and append. Paths are UTF-8, UTF-16 to Windows.
+  `src/logline.c`, the line's reader, is marked `// house: counter`.
 
 **C#** (`dotnet/Logline`, namespace `RomaineLife.Logline`; .NET 9, no packages). The estate
 has no NuGet feed, so a program builds the source in: its project compiles
@@ -83,18 +117,23 @@ const file = Logger.open('pokosmari', 'POKOSMARI_LOG'); // a file, as a program 
 
 Fields are an object or an array of `[key, value]` pairs; a value is written with `String()`.
 
-`Parse` (Go, C#), and `parse` (Rust, JavaScript) read a line back and say
-what doesn't fit the standard; log-ship uses Go's to check what it ships. The Rust crate's
-`parse` answers as Go's does, in Go's words, but for a value with bytes that aren't UTF-8: a
-Rust `String` holds U+FFFD for each.
+`Parse` (Go, C#), `parse` (JavaScript) and `logline_parse` (C) read a line back and say
+what doesn't fit the standard; log-ship uses Go's to check what it ships. The C answers as
+Go's does, in Go's words, but for unusual non-ASCII characters in an error's quoted text, which
+Go's `%q` escapes by Unicode's tables and the C by a short list. A quoted value keeps the bytes
+its escapes spell, UTF-8 or not, as Go's does; the Rust's `String` made each U+FFFD. The writers
+write bytes that aren't UTF-8 as Go does: U+FFFD for each in a message, one for each run in a
+value.
 
 ## Masking credentials
 
-`Redact` (Go), `redact` (Rust, JavaScript) and `LogLine.Redact` (C#)
+`Redact` (Go), `redact` (JavaScript), `logline_redact` (C) and `LogLine.Redact` (C#)
 replace what looks like a credential with `***`, keeping the rest of the text. Pass any field
 or message through it that holds text from outside the program: a command's output or the
 arguments it was run with, another tool's error text, a URL, a header, a container's log line.
 Text the program writes itself (its own messages, counts, paths it chose) needs none.
+In C, a text one of the shapes' searches can't finish on (PCRE2's match limit; Go's RE2 has
+none) comes back as `***` whole, since nothing can say it holds no credential.
 
 ```go
 log.Error("command failed", "name", name, "error", logline.Redact(err.Error()))
@@ -120,7 +159,7 @@ A new shape goes into every implementation and `testdata/redact.json`, which the
 | Path | Holds |
 | --- | --- |
 | `logline.go` | The Go package: `Format`, `Parse`, `Logger` |
-| `rust/` | The Rust crate, the same API (a workspace member of the root `Cargo.toml`) |
+| `include/`, `src/`, `test/`, `uses`, `prefix` | The C component, the same API: `src/logline.c` the line, `src/logger.c` the file, `src/redact.c` the masking over PCRE2, `src/os.c` its OS calls; `test/` runs `testdata/golden.json` and `redact.json` and a file log's rotation |
 | `dotnet/` | The C# library and its xunit tests (the root `logline.sln` holds both) |
 | `js/`, `package.json` | The JavaScript module and its `node --test` tests; the root `package.json` is the npm package |
 | `testdata/golden.json` | The cases every implementation writes and reads identically; a new implementation joins by running it |
@@ -130,20 +169,20 @@ A new shape goes into every implementation and `testdata/redact.json`, which the
 
 ```sh
 go test ./...
-cargo test && cargo clippy --all-targets -- -D warnings
+ammon . --name logline --with base=<ix/base checkout>
 dotnet test logline.sln
 npm test
 ```
 
 ## How it ships
 
-pipeline-templates' `go`, `rust`, `dotnet` (Windows), `web-app`
+pipeline-templates' `go`, `c`, `dotnet` (Windows), `web-app`
 and `release` suites, topic `release-module`: every pull request runs each language's tests,
 and a merge that changes the code takes the next tag and publishes it with its source. Each
 fleet repository whose `go.mod` requires the module gets a take-up PR, and the release
 publishes `@ix/logline` to Forgejo's npm registry, which proposes it to every
-repository whose `package.json` uses it. Rust users move their git tag; C# programs move the
+repository whose `package.json` uses it. The C is built into ix.exe by the world (kb
+c-world-birth-playbook), not taken by tag; C# programs move the
 commit or tag they pin. Go fetches the module by its GitHub path (a push mirror of
-this repository), which the go suite maps to Forgejo; Cargo fetches from Forgejo directly, as
-pipeline-templates' check-fetches requires of git dependencies. The repository is public on
+this repository), which the go suite maps to Forgejo. The repository is public on
 both, so a docker build reads it with no credentials.
