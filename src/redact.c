@@ -10,9 +10,7 @@
 
 #include <stdatomic.h>
 
-#define PCRE2_CODE_UNIT_WIDTH 8
-#define PCRE2_STATIC
-#include <pcre2.h>
+#include <pcre2_world.h>
 
 static const struct {
     const char *pattern;
@@ -53,9 +51,10 @@ static const struct {
 
 enum : size_t { redact_count = sizeof redact_secrets / sizeof redact_secrets[0] };
 
-// The patterns, compiled once for the process's life, as the Rust's LazyLock kept them. PCRE2
-// allocates them itself: an outside library's own memory, which LeakSanitizer watches on Linux
-// (kb c-world-verification), not the house allocator.
+// The patterns, compiled once for the process's life, as the Rust's LazyLock kept them. Never
+// dropped, so PCRE2 allocates them itself rather than through the allocator, whose test builds
+// list what is live at exit. Each redaction's own memory (its match data and heap frames) does go
+// through the allocator, by ix/pcre2-world's context (kb c-world-memory-model).
 static pcre2_code *redact_compiled[redact_count];
 static atomic_int redact_state; // 0 not yet, 1 compiling, 2 ready
 
@@ -81,41 +80,48 @@ static void redact_compile(void) {
     }
 }
 
-// in with every match of pattern i replaced, into out (emptied first).
-static void redact_one(size_t i, str in, struct buf *out) {
+// in with every match of pattern i replaced, into out (emptied first); the match's memory from
+// memory.
+static void redact_one(size_t i, pcre2_general_context *memory, str in, struct buf *out) {
     buf_clear(out);
+    pcre2_match_data *match = pcre2_match_data_create_from_pattern(redact_compiled[i], memory);
+    if (match == nullptr) {
+        fault("logline: no memory for a credential pattern's match");
+    }
     PCRE2_SIZE size = in.len + in.len / 2 + 64;
     for (;;) {
         buf_reserve(out, size + 1);
         PCRE2_SIZE got = size;
         int rc = pcre2_substitute(redact_compiled[i], (PCRE2_SPTR)(in.len == 0 ? "" : in.ptr), in.len, 0,
-                                  PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, nullptr, nullptr,
+                                  PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, match, nullptr,
                                   (PCRE2_SPTR)redact_secrets[i].with, PCRE2_ZERO_TERMINATED, (PCRE2_UCHAR *)out->ptr,
                                   &got);
         if (rc >= 0) {
             out->len = got;
-            return;
+            break;
         }
         if (rc != PCRE2_ERROR_NOMEMORY) {
             // A search that can't finish (PCRE2's match, heap or depth limit; Go's RE2 has none)
             // can't say the text holds no credential, so none of it is kept: the marker stands for
             // all of it.
             buf_put(out, STR(LOGLINE_MARKER));
-            return;
+            break;
         }
         size = got;
     }
+    pcre2_match_data_free(match);
 }
 
 void logline_redact(str text, struct buf *out) {
     redact_compile();
     struct allocator *a = alloc_heap();
+    pcre2_general_context *memory = pcre2_world_context(a);
     struct buf x, y;
     buf_init(&x, a);
     buf_init(&y, a);
     buf_put(&x, text);
     for (size_t i = 0; i < redact_count; i++) {
-        redact_one(i, buf_str(&x), &y);
+        redact_one(i, memory, buf_str(&x), &y);
         struct buf swap = x;
         x = y;
         y = swap;
@@ -123,4 +129,5 @@ void logline_redact(str text, struct buf *out) {
     buf_put(out, buf_str(&x));
     buf_drop(&y);
     buf_drop(&x);
+    pcre2_general_context_free(memory);
 }

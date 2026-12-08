@@ -69,11 +69,12 @@ What a later port relies on:
 - **Parsing** gives a `struct logline_entry` whose message and fields are its own `struct buf`s;
   `logline_entry_drop` gives them back, after a failed parse too.
 - **`logline_redact(text, out)`** appends the masked text to a `struct buf`. Its patterns are
-  PCRE2's, compiled once for the process's life by PCRE2 itself (outside code's own memory, which
-  LeakSanitizer watches on Linux, not the house allocator).
-- **Outside code** (`outside.pin`): PCRE2 10.45 (its `pcre2.h` and char tables named by the pin's
-  `as`, its config as `-D` flags, no JIT, no Unicode) and yyjson 0.12.0 for the tests. A component
-  that builds logline in and pins either library pins it the same, or Ammon refuses the build.
+  PCRE2's, compiled once for the process's life by PCRE2 itself: never dropped, so not through the
+  allocator, whose test builds list what is live at exit. Each call's own PCRE2 memory (the match
+  data and its heap frames) comes from the allocator, through
+  [ix/pcre2-world](https://forgejo.romaine.life/ix/pcre2-world) (kb c-world-memory-model).
+- **Outside code** (`uses`): PCRE2, and yyjson for the tests, by their names on the world's list
+  (ix/ix `release/outside.pin`), which pins and configures them for every component.
 - **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an
   exception to kb c-world-platforms): the process id, the clock and the local offset, the
   environment, and the file's size, move, folder and append. Paths are UTF-8, UTF-16 to Windows.
@@ -158,7 +159,7 @@ A new shape goes into every implementation and `testdata/redact.json`, which the
 | Path | Holds |
 | --- | --- |
 | `logline.go` | The Go package: `Format`, `Parse`, `Logger` |
-| `include/`, `src/`, `test/`, `outside.pin`, `prefix` | The C component, the same API: `src/logline.c` the line, `src/logger.c` the file, `src/redact.c` the masking over PCRE2, `src/os.c` its OS calls; `test/` runs `testdata/golden.json` and `redact.json` and a file log's rotation |
+| `include/`, `src/`, `test/`, `uses`, `prefix` | The C component, the same API: `src/logline.c` the line, `src/logger.c` the file, `src/redact.c` the masking over PCRE2, `src/os.c` its OS calls; `test/` runs `testdata/golden.json` and `redact.json` and a file log's rotation |
 | `dotnet/` | The C# library and its xunit tests (the root `logline.sln` holds both) |
 | `js/`, `package.json` | The JavaScript module and its `node --test` tests; the root `package.json` is the npm package |
 | `testdata/golden.json` | The cases every implementation writes and reads identically; a new implementation joins by running it |
