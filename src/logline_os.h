@@ -5,8 +5,8 @@
 #ifndef LOGLINE_OS_H
 #define LOGLINE_OS_H
 
-#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
-#define _DEFAULT_SOURCE 1 // POSIX 2008, under -std=c23
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): POSIX 2008, under -std=c23
 #endif
 
 #include "logline.h"

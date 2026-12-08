@@ -264,13 +264,24 @@ uint32_t logline_os_pid(void) {
     return (uint32_t)getpid();
 }
 
+// The local zone's offset at a moment, from its local and UTC wall times: POSIX 2008 has no
+// tm_gmtoff (glibc shows it only beside _DEFAULT_SOURCE, which the house refuses). The two dates
+// are at most a day apart, so a year boundary between them is one day either way.
+static int32_t os_offset(const struct tm *local, const struct tm *utc) {
+    int days = local->tm_year != utc->tm_year ? (local->tm_year > utc->tm_year ? 1 : -1)
+                                               : local->tm_yday - utc->tm_yday;
+    return (int32_t)(days * 86400 + (local->tm_hour - utc->tm_hour) * 3600 + (local->tm_min - utc->tm_min) * 60 +
+                     (local->tm_sec - utc->tm_sec));
+}
+
 struct logline_time logline_os_now(void) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
     struct tm local;
+    struct tm utc;
     int32_t offset = 0;
-    if (localtime_r(&now.tv_sec, &local) != nullptr) {
-        offset = (int32_t)local.tm_gmtoff;
+    if (localtime_r(&now.tv_sec, &local) != nullptr && gmtime_r(&now.tv_sec, &utc) != nullptr) {
+        offset = os_offset(&local, &utc);
     }
     return (struct logline_time){.seconds = (int64_t)now.tv_sec, .nanos = (int32_t)now.tv_nsec, .offset = offset};
 }
