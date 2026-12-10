@@ -237,6 +237,7 @@ void logline_os_remove_tree(str path) {
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -264,16 +265,22 @@ static int32_t os_offset(const struct tm *local, const struct tm *utc) {
                      (local->tm_sec - utc->tm_sec));
 }
 
+// The zone's reading, made by one thread at a time.
+static pthread_mutex_t os_zone_lock = PTHREAD_MUTEX_INITIALIZER;
+
 struct logline_time logline_os_now(void) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
     struct tm local;
     struct tm utc;
     int32_t offset = 0;
+    // One thread at a time: libc's own lock on the zone is one ThreadSanitizer can't see.
+    (void)pthread_mutex_lock(&os_zone_lock);
     tzset(); // localtime_r needn't read the zone itself (POSIX)
     if (localtime_r(&now.tv_sec, &local) != nullptr && gmtime_r(&now.tv_sec, &utc) != nullptr) {
         offset = os_offset(&local, &utc);
     }
+    (void)pthread_mutex_unlock(&os_zone_lock);
     return (struct logline_time){.seconds = (int64_t)now.tv_sec, .nanos = (int32_t)now.tv_nsec, .offset = offset};
 }
 
