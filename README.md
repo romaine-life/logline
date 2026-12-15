@@ -37,7 +37,7 @@ svc := logline.New(os.Stdout) // a service: its platform ships stdout
 
 **C** (`include/logline.h`, a component of the ix world, ORD-129, ORD-149; it replaced the
 Rust crate, which is in this repository's history up to `5b07200`). A world component builds it
-in through Ammon (`--with logline=<checkout>`, beside ix/base):
+in through anvil/builder, beside ix/base:
 
 ```c
 #include "logline.h"
@@ -169,7 +169,7 @@ A new shape goes into every implementation and `testdata/redact.json`, which the
 
 ```sh
 go test ./...
-ammon . --name logline --with base=<ix/base checkout>
+bootstrap test ix/logline=<this checkout>   # in an ix/ix checkout (its ix.md, §8.1)
 dotnet test logline.sln
 npm test
 ```

@@ -121,7 +121,7 @@ static void a_file_log_appends_and_rotates(void) {
     buf_init(&old, a);
     buf_init(&text, a);
     char sep = logline_os_separator();
-    // Under the folder the tests run in (Ammon's working folder): no environment is read.
+    // Under the folder the tests run in (the builder's working folder): no environment is read.
     buf_format(&dir, "logline-test-%lu", (unsigned long)logline_os_pid());
     buf_put(&path, buf_str(&dir));
     buf_format(&path, "%capp%capp.log", sep, sep);
