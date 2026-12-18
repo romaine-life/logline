@@ -37,7 +37,7 @@ svc := logline.New(os.Stdout) // a service: its platform ships stdout
 
 **C** (`include/logline.h`, a component of the ix world, ORD-129, ORD-149; it replaced the
 Rust crate, which is in this repository's history up to `5b07200`). A world component builds it
-in through anvil/builder, beside ix/base:
+in through ix/builder, beside ix/base:
 
 ```c
 #include "logline.h"
