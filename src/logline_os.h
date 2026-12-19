@@ -35,11 +35,4 @@ bool logline_os_read(str path, struct buf *out);
 bool logline_os_write(str path, str bytes);
 void logline_os_remove_tree(str path);
 
-// ---- logline.c, for its tests ----
-
-// An RFC 3339 time with any fraction (chrono's parse_from_rfc3339).
-bool logline_parse_rfc3339(str s, struct logline_time *t);
-// Whether two times are the same moment (the Rust's DateTime ==, which ignores the offset).
-bool logline_time_eq(struct logline_time a, struct logline_time b);
-
 #endif

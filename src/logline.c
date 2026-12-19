@@ -3,6 +3,10 @@
 // programs wrote, so this file is counter code (kb c-world-zones-and-rules).
 #include "logline_os.h"
 
+#include "base/codec.h"
+#include "base/dates.h"
+#include "base/utf8.h"
+
 #include <stdckdint.h>
 #include <string.h>
 
@@ -24,66 +28,6 @@ static size_t logline_minus(size_t a, size_t b) {
         fault("logline: %zu - %zu is below zero", a, b);
     }
     return r;
-}
-
-// ---- UTF-8 ----
-
-// The character at s[i]: its code point in *cp and its length; a byte that starts no valid
-// sequence is length 1 with *cp UINT32_MAX.
-static size_t logline_decode(str s, size_t i, uint32_t *cp) {
-    size_t left = logline_minus(s.len, i);
-    unsigned char b[4] = {0};
-    for (size_t k = 0; k < 4 && k < left; k++) {
-        b[k] = (unsigned char)s.ptr[logline_plus(i, k)];
-    }
-    *cp = UINT32_MAX;
-    if (b[0] < 0x80) {
-        *cp = b[0];
-        return 1;
-    }
-    size_t n;
-    uint32_t c, min;
-    if (b[0] >= 0xc2 && b[0] <= 0xdf) {
-        n = 2, c = b[0] & 0x1fu, min = 0x80;
-    } else if (b[0] >= 0xe0 && b[0] <= 0xef) {
-        n = 3, c = b[0] & 0x0fu, min = 0x800;
-    } else if (b[0] >= 0xf0 && b[0] <= 0xf4) {
-        n = 4, c = b[0] & 0x07u, min = 0x10000;
-    } else {
-        return 1;
-    }
-    if (left < n) {
-        return 1;
-    }
-    for (size_t k = 1; k < n; k++) {
-        if ((b[k] & 0xc0U) != 0x80U) {
-            return 1;
-        }
-        c = (c << 6U) | (b[k] & 0x3fU);
-    }
-    if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) {
-        return 1;
-    }
-    *cp = c;
-    return n;
-}
-
-static void logline_put_utf8(struct buf *out, uint32_t c) {
-    if (c < 0x80) {
-        buf_put_byte(out, (char)c);
-    } else if (c < 0x800) {
-        buf_put_byte(out, (char)(0xc0U | (c >> 6U)));
-        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
-    } else if (c < 0x10000) {
-        buf_put_byte(out, (char)(0xe0U | (c >> 12U)));
-        buf_put_byte(out, (char)(0x80U | ((c >> 6U) & 0x3fU)));
-        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
-    } else {
-        buf_put_byte(out, (char)(0xf0U | (c >> 18U)));
-        buf_put_byte(out, (char)(0x80U | ((c >> 12U) & 0x3fU)));
-        buf_put_byte(out, (char)(0x80U | ((c >> 6U) & 0x3fU)));
-        buf_put_byte(out, (char)(0x80U | (c & 0x3fU)));
-    }
 }
 
 // The Rust's char::is_control: Unicode's Cc, C0, DEL and C1.
@@ -130,9 +74,9 @@ static bool logline_go_printable(uint32_t c) {
 static void logline_go_quote(struct buf *out, str s) {
     buf_put_byte(out, '"');
     for (size_t i = 0; i < s.len;) {
-        uint32_t c;
-        size_t n = logline_decode(s, i, &c);
-        if (c == UINT32_MAX) {
+        size_t n;
+        uint32_t c = utf8_decode(s, i, &n);
+        if (c == UTF8_REPLACEMENT && n == 1) { // a byte that is no UTF-8
             buf_format(out, "\\x%02x", (unsigned)(unsigned char)s.ptr[i]);
         } else if (c == '"' || c == '\\') {
             buf_put_byte(out, '\\');
@@ -203,142 +147,24 @@ STATUS enum status logline_level_parse(str s, enum logline_level *level, struct 
     return status_ok;
 }
 
-// ---- time ----
-
-// Days since 1970-01-01 of a civil date (Howard Hinnant's days_from_civil).
-static int64_t logline_days_from_civil(int64_t y, int64_t m, int64_t d) {
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    int64_t yoe = y - era * 400;
-    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-static void logline_civil_from_days(int64_t z, int64_t *y, int64_t *m, int64_t *d) {
-    z += 719468;
-    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    int64_t doe = z - era * 146097;
-    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    int64_t mp = (5 * doy + 2) / 153;
-    *d = doy - (153 * mp + 2) / 5 + 1;
-    *m = mp + (mp < 10 ? 3 : -9);
-    *y = yoe + era * 400 + (*m <= 2);
+// The line's time, Go's time.Parse(TimeLayout): exactly three fractional digits and a zone (Z or
+// +hh:mm), read by base's RFC 3339 (which takes only an upper-case T and Z, and no 60th second).
+static bool logline_parse_time(str s, struct logline_time *t) {
+    bool z = s.len == 24 && s.ptr[23] == 'Z';
+    bool offset = s.len == 29 && (s.ptr[23] == '+' || s.ptr[23] == '-');
+    struct date_moment m;
+    if (!(z || offset) || s.ptr[19] != '.' || !date_rfc3339_parse(s, &m)) {
+        return false;
+    }
+    *t = (struct logline_time){.seconds = m.unix, .nanos = m.nanos, .offset = m.offset};
+    return true;
 }
 
 // The Rust's to_rfc3339_opts(SecondsFormat::Millis, true): milliseconds, cut not rounded, and Z
 // for an offset of zero.
 static void logline_put_time(struct buf *out, struct logline_time t) {
-    int64_t local = t.seconds + t.offset;
-    int64_t days = local >= 0 ? local / 86400 : -((-local + 86399) / 86400);
-    int64_t secs = local - days * 86400;
-    int64_t y, m, d;
-    logline_civil_from_days(days, &y, &m, &d);
-    buf_format(out, "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld.%03d", (long long)y, (long long)m, (long long)d,
-               (long long)(secs / 3600), (long long)(secs / 60 % 60), (long long)(secs % 60), (int)(t.nanos / 1000000));
-    if (t.offset == 0) {
-        buf_put_byte(out, 'Z');
-    } else {
-        int32_t off = t.offset < 0 ? -t.offset : t.offset;
-        buf_format(out, "%c%02d:%02d", t.offset < 0 ? '-' : '+', (int)(off / 3600), (int)(off / 60 % 60));
-    }
-}
-
-static bool logline_digits(str s, size_t at, size_t n, int64_t *v) {
-    size_t end = logline_plus(at, n);
-    if (end > s.len) {
-        return false;
-    }
-    *v = 0;
-    for (size_t i = at; i < end; i++) {
-        if (s.ptr[i] < '0' || s.ptr[i] > '9') {
-            return false;
-        }
-        *v = *v * 10 + (s.ptr[i] - '0');
-    }
-    return true;
-}
-
-static bool logline_leap(int64_t y) {
-    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-}
-
-bool logline_parse_rfc3339(str s, struct logline_time *t) {
-    int64_t y, mo, d, h, mi, se;
-    if (!logline_digits(s, 0, 4, &y) || s.len < 19 || s.ptr[4] != '-' || !logline_digits(s, 5, 2, &mo) ||
-        s.ptr[7] != '-' || !logline_digits(s, 8, 2, &d) || (s.ptr[10] != 'T' && s.ptr[10] != 't' && s.ptr[10] != ' ') ||
-        !logline_digits(s, 11, 2, &h) || s.ptr[13] != ':' || !logline_digits(s, 14, 2, &mi) || s.ptr[16] != ':' ||
-        !logline_digits(s, 17, 2, &se)) {
-        return false;
-    }
-    static const int month_days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (mo < 1 || mo > 12 || d < 1 || d > month_days[mo - 1] + (mo == 2 && logline_leap(y)) || h > 23 || mi > 59 ||
-        se > 60) {
-        return false;
-    }
-    size_t i = 19;
-    int64_t nanos = 0;
-    if (i < s.len && s.ptr[i] == '.') {
-        i++;
-        size_t start = i;
-        int64_t scale = 100000000;
-        while (i < s.len && s.ptr[i] >= '0' && s.ptr[i] <= '9') {
-            nanos += (s.ptr[i] - '0') * scale;
-            scale /= 10;
-            i++;
-        }
-        if (i == start) {
-            return false;
-        }
-    }
-    int64_t offset;
-    if (i < s.len && (s.ptr[i] == 'Z' || s.ptr[i] == 'z')) {
-        offset = 0;
-        i++;
-    } else if (i < s.len && (s.ptr[i] == '+' || s.ptr[i] == '-')) {
-        int64_t oh, om;
-        size_t colon = logline_plus(i, 3);
-        if (!logline_digits(s, logline_plus(i, 1), 2, &oh) || colon >= s.len || s.ptr[colon] != ':' ||
-            !logline_digits(s, logline_plus(i, 4), 2, &om) || oh > 23 || om > 59) {
-            return false;
-        }
-        offset = (oh * 3600 + om * 60) * (s.ptr[i] == '-' ? -1 : 1);
-        i = logline_plus(i, 6);
-    } else {
-        return false;
-    }
-    if (i != s.len) {
-        return false;
-    }
-    // A leap second is the last second again, its nanoseconds past a billion, as chrono keeps it.
-    if (se == 60) {
-        se = 59;
-        nanos += 1000000000;
-    }
-    int64_t local = logline_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
-    *t = (struct logline_time){.seconds = local - offset, .nanos = (int32_t)nanos, .offset = (int32_t)offset};
-    return true;
-}
-
-bool logline_time_eq(struct logline_time a, struct logline_time b) {
-    return a.seconds == b.seconds && a.nanos == b.nanos;
-}
-
-// The line's time: exactly three fractional digits and a zone (Z or +hh:mm).
-static bool logline_parse_time(str s, struct logline_time *t) {
-    // Go's time.Parse(TimeLayout) takes only an upper-case T, and no 60th second.
-    if (s.len < 24 || s.ptr[10] != 'T' || s.ptr[17] == '6' || s.ptr[19] != '.') {
-        return false;
-    }
-    for (size_t i = 20; i < 23; i++) {
-        if (s.ptr[i] < '0' || s.ptr[i] > '9') {
-            return false;
-        }
-    }
-    bool z = s.len == 24 && s.ptr[23] == 'Z';
-    bool offset = s.len == 29 && (s.ptr[23] == '+' || s.ptr[23] == '-');
-    return (z || offset) && logline_parse_rfc3339(s, t);
+    struct date_moment m = {.unix = t.seconds, .nanos = t.nanos, .offset = t.offset};
+    date_format(out, m, "2006-01-02T15:04:05.000Z07:00");
 }
 
 // ---- writing ----
@@ -361,8 +187,8 @@ static bool logline_valid_key(str k) {
 static void logline_quote(struct buf *out, str s) {
     buf_put_byte(out, '"');
     for (size_t i = 0; i < s.len;) {
-        uint32_t c;
-        size_t n = logline_decode(s, i, &c);
+        size_t n;
+        uint32_t c = utf8_decode(s, i, &n);
         switch (c) {
         case '"':
             buf_put(out, STR("\\\""));
@@ -394,7 +220,7 @@ static void logline_quote(struct buf *out, str s) {
         default:
             if (c < 0x20 || c == 0x7f) {
                 buf_format(out, "\\x%02x", (unsigned)c);
-            } else if (c != UINT32_MAX && logline_is_control(c)) {
+            } else if (logline_is_control(c)) {
                 buf_format(out, "\\u%04x", (unsigned)c);
             } else {
                 buf_put(out, str_slice(s, i, n)); // a byte that is no UTF-8 goes as it is
@@ -408,9 +234,7 @@ static void logline_quote(struct buf *out, str s) {
 
 static bool logline_has_control(str s) {
     for (size_t i = 0; i < s.len;) {
-        uint32_t c;
-        i = logline_plus(i, logline_decode(s, i, &c));
-        if (c != UINT32_MAX && logline_is_control(c)) {
+        if (logline_is_control(utf8_next(s, &i))) {
             return true;
         }
     }
@@ -426,30 +250,10 @@ static bool logline_has_byte(str s, char c) {
     return false;
 }
 
-// v with each run of bytes that start no UTF-8 made one U+FFFD, as Go's strings.ToValidUTF8,
-// into out.
-static void logline_valid_utf8(str v, struct buf *out) {
-    bool in_run = false;
-    for (size_t i = 0; i < v.len;) {
-        uint32_t c;
-        size_t n = logline_decode(v, i, &c);
-        if (c == UINT32_MAX) {
-            if (!in_run) {
-                logline_put_utf8(out, 0xfffdU);
-            }
-            in_run = true;
-        } else {
-            buf_put(out, str_slice(v, i, n));
-            in_run = false;
-        }
-        i = logline_plus(i, n);
-    }
-}
-
 static void logline_put_value(struct buf *out, str raw) {
     struct buf valid;
     buf_init(&valid, alloc_heap());
-    logline_valid_utf8(raw, &valid);
+    utf8_lossy(&valid, raw, utf8_lossy_run); // Go's strings.ToValidUTF8
     str v = valid.len == 0 ? (str){"", 0} : buf_str(&valid);
     if (v.len == 0 || logline_has_byte(v, ' ') || logline_has_byte(v, '"') || logline_has_byte(v, '=') ||
         logline_has_control(v)) {
@@ -489,41 +293,31 @@ static void logline_one_line(str text, struct buf *out) {
     struct buf flat;
     buf_init(&flat, a);
     for (size_t i = 0; i < s.len;) {
-        uint32_t c;
-        size_t n = logline_decode(s, i, &c);
+        uint32_t c = utf8_next(s, &i);
         if (c == '\n') {
             buf_put(&flat, STR(" | "));
         } else if (c == '\t') {
             buf_put_byte(&flat, ' ');
-        } else if (c == UINT32_MAX) {
-            logline_put_utf8(&flat, 0xfffdU); // as Go's strings.Map writes a byte that is no UTF-8
         } else if (!logline_is_control(c)) {
-            buf_put(&flat, str_slice(s, i, n));
+            utf8_encode(&flat, c); // a byte that is no UTF-8 is U+FFFD, as Go's strings.Map writes it
         }
-        i = logline_plus(i, n);
     }
     // Unicode white space at either end goes, as the Rust's trim.
     str f = buf_str(&flat);
     size_t start = 0, end = f.len;
     while (start < end) {
-        uint32_t c;
-        size_t n = logline_decode(f, start, &c);
-        if (c == UINT32_MAX || !logline_is_space(c)) {
+        size_t n;
+        if (!logline_is_space(utf8_decode(f, start, &n))) {
             break;
         }
         start = logline_plus(start, n);
     }
     while (end > start) {
-        size_t back = logline_minus(end, 1);
-        while (back > start && ((unsigned char)f.ptr[back] & 0xc0U) == 0x80U) {
-            back--;
-        }
-        uint32_t c;
-        size_t n = logline_decode(f, back, &c);
-        if (logline_plus(back, n) != end || c == UINT32_MAX || !logline_is_space(c)) {
+        size_t n;
+        if (!logline_is_space(utf8_decode_last(f, end, &n))) {
             break;
         }
-        end = back;
+        end = logline_minus(end, n);
     }
     buf_put(out, str_slice(f, start, logline_minus(end, start)));
     buf_drop(&flat);
@@ -555,19 +349,6 @@ void logline_format(struct buf *out, struct logline_time t, uint32_t pid, enum l
 }
 
 // ---- reading ----
-
-static int logline_hex(char c) {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
 
 // Go's strconv.QuotedPrefix and Unquote of it: the double-quoted string at the start of s, its
 // value into out and its length (quotes included) into *len. A value with bytes that aren't
@@ -621,7 +402,7 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
             }
             uint32_t v = 0;
             for (size_t k = 0; k < digits; k++) {
-                int h = logline_hex(s.ptr[logline_plus(i, k)]);
+                int h = hex_digit_value(s.ptr[logline_plus(i, k)]);
                 if (h < 0) {
                     goto done;
                 }
@@ -634,7 +415,7 @@ static bool logline_unquote_prefix(str s, struct buf *out, size_t *len) {
                 if (v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) {
                     goto done;
                 }
-                logline_put_utf8(&raw, v);
+                utf8_encode(&raw, v);
             }
             continue;
         }
