@@ -35,12 +35,6 @@ static bool logline_is_control(uint32_t c) {
     return c < 0x20 || (c >= 0x7f && c <= 0x9f);
 }
 
-// The Rust's char::is_whitespace: Unicode's White_Space.
-static bool logline_is_space(uint32_t c) {
-    return (c >= 0x09 && c <= 0x0d) || c == 0x20 || c == 0x85 || c == 0xa0 || c == 0x1680 ||
-           (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000;
-}
-
 // ---- levels ----
 
 str logline_level_name(enum logline_level level) {
@@ -62,7 +56,7 @@ static bool logline_go_printable(uint32_t c) {
     if (c < 0x80) {
         return c >= 0x20 && c < 0x7f;
     }
-    if (logline_is_control(c) || logline_is_space(c)) {
+    if (logline_is_control(c) || utf8_is_space(c)) {
         return false;
     }
     // The format characters (Cf) Go's IsPrint refuses that a log line is likely to hold.
@@ -303,23 +297,7 @@ static void logline_one_line(str text, struct buf *out) {
         }
     }
     // Unicode white space at either end goes, as the Rust's trim.
-    str f = buf_str(&flat);
-    size_t start = 0, end = f.len;
-    while (start < end) {
-        size_t n;
-        if (!logline_is_space(utf8_decode(f, start, &n))) {
-            break;
-        }
-        start = logline_plus(start, n);
-    }
-    while (end > start) {
-        size_t n;
-        if (!logline_is_space(utf8_decode_last(f, end, &n))) {
-            break;
-        }
-        end = logline_minus(end, n);
-    }
-    buf_put(out, str_slice(f, start, logline_minus(end, start)));
+    buf_put(out, utf8_trim_space(buf_str(&flat)));
     buf_drop(&flat);
     buf_drop(&unix);
 }
