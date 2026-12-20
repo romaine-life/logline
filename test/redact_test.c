@@ -1,4 +1,4 @@
-// testdata/redact.json, which the Go package runs too: each case masked as it says, and masking
+// testdata/redact.json, which the C# and JavaScript run too: each case masked as it says, and masking
 // twice changes nothing. The Rust's tests/redact.rs carried over.
 #include "../src/logline_os.h"
 

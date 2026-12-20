@@ -1,5 +1,5 @@
 // The home estate's one log line (at-home-tools docs/app-logs.md, AHT-204), written and read as
-// the Go package at the repository's root does; both run testdata/golden.json:
+// the Go package did (in this repository's history); the C, C# and JavaScript run testdata/golden.json:
 //
 //     2026-11-25T10:30:43.123-08:00 pid=47672 warn download stalled step=tools took=41.2s
 //

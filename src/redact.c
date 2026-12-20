@@ -1,5 +1,5 @@
 // Masking credentials: the estate's one list of credential shapes, the Go package's `secrets`
-// exactly (every implementation runs testdata/redact.json). Each keeps the text that names the
+// exactly as it was (every implementation runs testdata/redact.json). Each keeps the text that names the
 // credential and replaces the credential itself.
 //
 // The patterns are PCRE2's (kb c-world-outside-code: PCRE2 is the world's regex), matched on
