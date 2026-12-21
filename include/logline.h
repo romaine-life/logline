@@ -99,6 +99,16 @@ void logline_info(struct logline_logger *log, str msg, const struct logline_fiel
 void logline_warn(struct logline_logger *log, str msg, const struct logline_field *fields, size_t count);
 void logline_error(struct logline_logger *log, str msg, const struct logline_field *fields, size_t count);
 
+// Who is handed each line written to one log file: the reader above logline, which logline can't call itself (it is
+// under everything, ix/house too). ix/atuin hands ix.log's lines on to ix's backend so (backend plan 4.2).
+typedef void logline_hand_fn(void *ctx, str line);
+
+// From now on every line a logger appends to the file at path (as logline_logger_open was given it) is handed to fn
+// too, once it is written: on the writer's thread, without its newline. One path at a time; a nullptr fn hands none
+// on. A line that is written while fn runs, on fn's thread, is written but not handed on, so what fn does can't make
+// more lines for itself (it is never called inside itself).
+void logline_hand_on(str path, logline_hand_fn *fn, void *ctx);
+
 // What logline_redact writes in place of a credential.
 #define LOGLINE_MARKER "***"
 
