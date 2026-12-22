@@ -56,10 +56,13 @@ What a later port relies on:
   `logline_logger_open` with it. logline reads no environment and guesses no folder (kb
   c-world-strangers-enforced: only ix/platform reads the environment); the Rust's override
   variable and %LOCALAPPDATA% lookup are gone.
-- **One file's lines are handed on** (`logline_hand_on(path, fn, ctx)`): each line a logger writes to that file goes to
-  `fn` too, once it is written, on the writer's thread. logline is under everything and calls nothing above it, so the
-  reader is the one above: ix/atuin keeps ix.log's lines in ix's backend this way (backend plan 4.2). A line written
+- **Every file's lines are handed on** (`logline_hand_on(fn, ctx)`): each line a logger of the process writes goes to
+  `fn` too, with its file's path, once it is written, on the writer's thread. logline is under everything and calls nothing above it, so the
+  reader is the one above: ix/atuin keeps ix.log's lines and the apps' in ix's backend this way (backend plan 4.2). A line written
   while `fn` runs, on its thread, is written but not handed on, so `fn` can't feed itself; `test/hand_test.c` shows it.
+- **A line already written is masked by `logline_redact_line(line, out)`**: its message and each field, with the field's
+  name before its value, so `password=x` is masked too. It says false, and gives nothing, for a line it can't mask: one
+  logline doesn't write, or one a shape's search can't finish on.
 - **Parsing** gives a `struct logline_entry` whose message and fields are its own `struct buf`s;
   `logline_entry_drop` gives them back, after a failed parse too.
 - **`logline_redact(text, out)`** appends the masked text to a `struct buf`. Its patterns are
