@@ -392,25 +392,12 @@ static bool logline_split(str s, char sep, str *head, str *tail) {
     return false;
 }
 
-// u32::from_str: an optional '+' and one or more digits, within 32 bits.
-static bool logline_parse_u32(str s, uint32_t *v) {
-    if (s.len > 0 && s.ptr[0] == '+') {
-        s = str_slice(s, 1, s.len);
-    }
-    if (s.len == 0) {
+static bool logline_parse_u32(str s, uint32_t *out) {
+    uint64_t n = 0;
+    if (!decimal_parse_plus_u64(s, UINT32_MAX, &n)) {
         return false;
     }
-    uint64_t n = 0;
-    for (size_t i = 0; i < s.len; i++) {
-        if (s.ptr[i] < '0' || s.ptr[i] > '9') {
-            return false;
-        }
-        n = n * 10 + (uint64_t)(s.ptr[i] - '0');
-        if (n > UINT32_MAX) {
-            return false;
-        }
-    }
-    *v = (uint32_t)n;
+    *out = (uint32_t)n;
     return true;
 }
 
