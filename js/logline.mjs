@@ -248,14 +248,20 @@ export function parse(line) {
 // replaces the credential itself. JavaScript's \b is ASCII's without the u flag, as Go's is.
 const keep = `$1${MARKER}`;
 const secrets = [
+  // A private key's text, before the names: to its end line, or all that is left of the text. The last lines of a
+  // program can begin inside one, and a log takes them one by one: what stands before an end line, and a full row of one
+  // alone (64, 70 or 76 letters of base64, small, big and digits: no hash in hex).
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, MARKER],
+  [/(?<![A-Za-z0-9+\/=])(?:[A-Za-z0-9+\/]{16,}={0,2}(?:[\t\n\f\r ]|\\[nr])+){0,200}(?:[A-Za-z0-9+\/]+={0,2}(?:[\t\n\f\r ]|\\[nr])*)?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g, MARKER],
+  [/(?<![A-Za-z0-9+\/])(?=[A-Za-z0-9+\/]{64})(?=[A-Za-z0-9+\/]*[A-Z])(?=[A-Za-z0-9+\/]*[a-z])(?=[A-Za-z0-9+\/]*[0-9])(?:[A-Za-z0-9+\/]{64}|[A-Za-z0-9+\/]{70}|[A-Za-z0-9+\/]{76})(?![A-Za-z0-9+\/=])/g, MARKER],
   // A URL's query parameter: ?code=, &sig=, &access_token= and the like.
   [/([?&](?:code|state|sig|signature|token|access_token|id_token|refresh_token|client_secret|password|passwd|secret|key|api_key|apikey|x-goog-signature|x-amz-signature)=)[^&\t\n\f\r "']+/gi, keep],
   // An Authorization header, with or without its scheme.
   [/(authorization:[\t\n\f\r ]*(?:bearer|token|basic)?[\t\n\f\r ]*)[^\t\n\f\r '"]+/gi, keep],
   [/(bearer[\t\n\f\r ]+)[^\t\n\f\r '"]+/gi, keep],
   [/\b(basic[\t\n\f\r ]+)[a-z0-9._~+/=-]{8,}/gi, keep],
-  // NAME=value and "name": "value", for the names credentials go by.
-  [/\b((?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|pat|bw_session)"?[\t\n\f\r ]*[=:][\t\n\f\r ]*"?)[^\t\n\f\r '"&]+/gi, keep],
+  // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD).
+  [/\b((?:token|pat|bw_session|[A-Za-z0-9_-]*(?:password|passwd|passphrase|[_-]pass|secret|(?:api|access|secret|private|account|encryption|signing)[_-]?key))["']?[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?)[^\t\n\f\r '"&]+/gi, keep],
   // Any name ending in token or _secret, code_verifier and authorization, also in single
   // quotes, keeping an Authorization scheme; a value of digits alone stays.
   [/\b((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)["']?[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?(?:(?:bearer|token|basic)[\t\n\f\r ]+)?)[^\t\n\f\r '"&,;}]*[^\t\n\f\r '"&,;}0-9][^\t\n\f\r '"&,;}]*/gi, keep],
