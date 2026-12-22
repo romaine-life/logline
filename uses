@@ -2,5 +2,6 @@
 # name on the world's list (ix/ix release/outside.pin). No versions.
 ix/base
 ix/pcre2-world
+ix/gotext
 pcre2
 yyjson

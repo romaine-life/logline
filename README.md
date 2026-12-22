@@ -116,8 +116,7 @@ Fields are an object or an array of `[key, value]` pairs; a value is written wit
 
 `LogLine.Parse` (C#), `parse` (JavaScript) and `logline_parse` (C) read a line back and say
 what doesn't fit the standard. The C answers as the Go package did (in this repository's
-history), in its words, but for unusual non-ASCII characters in an error's quoted text, which
-Go's `%q` escapes by Unicode's tables and the C by a short list. A quoted value keeps the bytes
+history), in its words; an error's quoted text is ix/gotext's `gotext_quote`. A quoted value keeps the bytes
 its escapes spell, UTF-8 or not, as Go's did; the Rust's `String` made each U+FFFD. The writers
 write bytes that aren't UTF-8 as Go did: U+FFFD for each in a message, one for each run in a
 value.

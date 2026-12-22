@@ -7,6 +7,7 @@
 #include "base/dates.h"
 #include "base/utf8.h"
 
+#include <gotext.h>
 #include <stdckdint.h>
 #include <string.h>
 
@@ -49,79 +50,12 @@ str logline_level_name(enum logline_level level) {
     fault("logline: no level %d", (int)level);
 }
 
-// Go's strconv.Quote, for the parse errors' %q: \" \\ and Go's short escapes, other control
-// characters and bytes that are no UTF-8 as \xNN, characters Go doesn't print (C1 controls,
-// spaces other than ' ', format characters) as \uNNNN.
-static bool logline_go_printable(uint32_t c) {
-    if (c < 0x80) {
-        return c >= 0x20 && c < 0x7f;
-    }
-    if (logline_is_control(c) || utf8_is_space(c)) {
-        return false;
-    }
-    // The format characters (Cf) Go's IsPrint refuses that a log line is likely to hold.
-    return !(c == 0xad || (c >= 0x600 && c <= 0x605) || c == 0x61c || c == 0x6dd || c == 0x70f || c == 0x180e ||
-             (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2064) ||
-             (c >= 0x2066 && c <= 0x206f) || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb));
-}
-
-static void logline_go_quote(struct buf *out, str s) {
-    buf_put_byte(out, '"');
-    for (size_t i = 0; i < s.len;) {
-        size_t n;
-        uint32_t c = utf8_decode(s, i, &n);
-        if (c == UTF8_REPLACEMENT && n == 1) { // a byte that is no UTF-8
-            buf_format(out, "\\x%02x", (unsigned)(unsigned char)s.ptr[i]);
-        } else if (c == '"' || c == '\\') {
-            buf_put_byte(out, '\\');
-            buf_put_byte(out, (char)c);
-        } else if (logline_go_printable(c)) {
-            buf_put(out, str_slice(s, i, n));
-        } else {
-            switch (c) {
-            case '\a':
-                buf_put(out, STR("\\a"));
-                break;
-            case '\b':
-                buf_put(out, STR("\\b"));
-                break;
-            case '\f':
-                buf_put(out, STR("\\f"));
-                break;
-            case '\n':
-                buf_put(out, STR("\\n"));
-                break;
-            case '\r':
-                buf_put(out, STR("\\r"));
-                break;
-            case '\t':
-                buf_put(out, STR("\\t"));
-                break;
-            case '\v':
-                buf_put(out, STR("\\v"));
-                break;
-            default:
-                if (c < 0x20 || c == 0x7f) {
-                    buf_format(out, "\\x%02x", (unsigned)c);
-                } else if (c < 0x10000) {
-                    buf_format(out, "\\u%04x", (unsigned)c);
-                } else {
-                    buf_format(out, "\\U%08x", (unsigned)c);
-                }
-                break;
-            }
-        }
-        i = logline_plus(i, n);
-    }
-    buf_put_byte(out, '"');
-}
-
 // err's text: before, s as Go's %q writes it, then after.
 static void logline_fail_quoted(struct error *err, str before, str s, str after) {
     struct buf b;
     buf_init(&b, alloc_heap());
     buf_put(&b, before);
-    logline_go_quote(&b, s);
+    gotext_quote(s, &b);
     buf_put(&b, after);
     error_set(err, "%.*s", (int)b.len, b.ptr);
     buf_drop(&b);
