@@ -89,14 +89,15 @@ static void redact_compile(void) {
 }
 
 // in with every match of pattern i replaced, into out (emptied first); the match's memory from
-// memory.
-static void redact_one(size_t i, pcre2_general_context *memory, str in, struct buf *out) {
+// memory. False when the search can't finish: out is the marker alone.
+static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct buf *out) {
     buf_clear(out);
     pcre2_match_data *match = pcre2_match_data_create_from_pattern(redact_compiled[i], memory);
     if (match == nullptr) {
         fault("logline: no memory for a credential pattern's match");
     }
     PCRE2_SIZE size = in.len + in.len / 2 + 64;
+    bool finished = true;
     for (;;) {
         buf_reserve(out, size + 1);
         PCRE2_SIZE got = size;
@@ -113,14 +114,17 @@ static void redact_one(size_t i, pcre2_general_context *memory, str in, struct b
             // can't say the text holds no credential, so none of it is kept: the marker stands for
             // all of it.
             buf_put(out, STR(LOGLINE_MARKER));
+            finished = false;
             break;
         }
         size = got;
     }
     pcre2_match_data_free(match);
+    return finished;
 }
 
-void logline_redact(str text, struct buf *out) {
+// logline_redact, saying whether every search finished.
+static bool redact_all(str text, struct buf *out) {
     redact_compile();
     struct allocator *a = alloc_heap();
     pcre2_general_context *memory = pcre2_world_context(a);
@@ -128,8 +132,9 @@ void logline_redact(str text, struct buf *out) {
     buf_init(&x, a);
     buf_init(&y, a);
     buf_put(&x, text);
+    bool finished = true;
     for (size_t i = 0; i < redact_count; i++) {
-        redact_one(i, memory, buf_str(&x), &y);
+        finished = redact_one(i, memory, buf_str(&x), &y) && finished;
         struct buf swap = x;
         x = y;
         y = swap;
@@ -138,4 +143,62 @@ void logline_redact(str text, struct buf *out) {
     buf_drop(&y);
     buf_drop(&x);
     pcre2_general_context_free(memory);
+    return finished;
+}
+
+void logline_redact(str text, struct buf *out) {
+    (void)redact_all(text, out);
+}
+
+// The entry's message and values masked in place; *masked: something was.
+static bool redact_entry(struct logline_entry *e, bool *masked) {
+    struct allocator *a = alloc_heap();
+    struct buf text, red;
+    buf_init(&text, a);
+    buf_init(&red, a);
+    bool ok = redact_all(buf_str(&e->message), &red);
+    if (ok && !str_eq(buf_str(&red), buf_str(&e->message))) {
+        *masked = true;
+        buf_clear(&e->message);
+        buf_put(&e->message, buf_str(&red));
+    }
+    for (size_t i = 0; i < e->count && ok; i++) {
+        struct logline_entry_field *f = &e->fields[i];
+        buf_clear(&text);
+        buf_clear(&red);
+        buf_put(&text, buf_str(&f->key));
+        buf_put_byte(&text, '=');
+        size_t name = text.len;
+        buf_put(&text, buf_str(&f->value));
+        // A name that is itself a credential's shape leaves nothing to write the value under.
+        ok = redact_all(buf_str(&text), &red) && str_starts_with(buf_str(&red), str_slice(buf_str(&text), 0, name));
+        if (ok && !str_eq(buf_str(&red), buf_str(&text))) {
+            *masked = true;
+            buf_clear(&f->value);
+            buf_put(&f->value, str_slice(buf_str(&red), name, red.len - name));
+        }
+    }
+    buf_drop(&red);
+    buf_drop(&text);
+    return ok;
+}
+
+bool logline_redact_line(str line, struct buf *out) {
+    struct logline_entry e = {0};
+    struct error err;
+    bool masked = false;
+    bool ok = logline_parse(line, &e, &err) == status_ok && redact_entry(&e, &masked);
+    if (ok && !masked) {
+        buf_put(out, line);
+    } else if (ok) {
+        struct allocator *a = alloc_heap();
+        struct logline_field *fields = ALLOC(a, struct logline_field, e.count + 1);
+        for (size_t i = 0; i < e.count; i++) {
+            fields[i] = (struct logline_field){.key = buf_str(&e.fields[i].key), .value = buf_str(&e.fields[i].value)};
+        }
+        logline_format(out, e.time, e.pid, e.level, buf_str(&e.message), fields, e.count);
+        ALLOC_DROP(a, fields, e.count + 1);
+    }
+    logline_entry_drop(&e);
+    return ok;
 }

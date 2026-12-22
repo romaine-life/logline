@@ -1,5 +1,6 @@
 // testdata/redact.json, which the C# and JavaScript run too: each case masked as it says, and masking
-// twice changes nothing. The Rust's tests/redact.rs carried over.
+// twice changes nothing. The Rust's tests/redact.rs carried over. And a line already in a log file masked whole
+// (logline_redact_line), or refused.
 #include "../src/logline_os.h"
 
 #include <stdio.h>
@@ -45,7 +46,44 @@ static void redact_golden(void) {
     buf_drop(&file);
 }
 
+static void line_is(str in, str want) {
+    struct buf got;
+    buf_init(&got, alloc_heap());
+    LOGLINE_CHECK(logline_redact_line(in, &got));
+    if (!str_eq(buf_str(&got), want)) {
+        fprintf(stderr, "got  %.*s\nwant %.*s\n", (int)got.len, got.ptr, (int)want.len, want.ptr);
+        LOGLINE_CHECK(false);
+    }
+    buf_drop(&got);
+}
+
+#define AT "2026-12-15T10:30:43.123-08:00 pid=47672 "
+
+static void redact_lines(void) {
+    // Nothing to mask: as it was, byte for byte.
+    line_is(STR(AT "info allowed tool=Bash command=\"git status\" took=12ms"),
+            STR(AT "info allowed tool=Bash command=\"git status\" took=12ms"));
+    // In a quoted value, whose quotes are escaped in the line; and by the field's own name.
+    line_is(STR(AT "warn refused command=\"curl -d '{\\\"password\\\": \\\"made-up\\\"}' x\" password=\"made up\" step=2"),
+            STR(AT "warn refused command=\"curl -d '{\\\"password\\\": \\\"***\\\"}' x\" password=\"*** up\" step=2"));
+    // Not a line of logline's; and one long enough that a search gives up on it: neither is given.
+    struct buf got, line;
+    buf_init(&got, alloc_heap());
+    buf_init(&line, alloc_heap());
+    LOGLINE_CHECK(!logline_redact_line(STR("password made-up"), &got));
+    buf_put(&line, STR(AT "info "));
+    buf_reserve(&line, (size_t)10'100'000);
+    for (size_t i = 0; i < (size_t)10'100'000; i++) {
+        buf_put_byte(&line, 'a');
+    }
+    LOGLINE_CHECK(!logline_redact_line(buf_str(&line), &got));
+    LOGLINE_CHECK(got.len == 0);
+    buf_drop(&line);
+    buf_drop(&got);
+}
+
 int main(void) {
     redact_golden();
+    redact_lines();
     return check_end("redact");
 }
