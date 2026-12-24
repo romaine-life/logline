@@ -60,6 +60,8 @@ static const struct {
     // GitHub tokens, and OpenBao's (hvs., hvb., s., b.).
     {"\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", LOGLINE_MARKER},
     {"\\b(?:hvs|hvb|s|b)\\.[A-Za-z0-9_-]{24,}\\b", LOGLINE_MARKER},
+    // Anthropic's keys and sign-ins, Google's API keys, and AWS's key ids.
+    {"\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}\\b)", LOGLINE_MARKER},
 };
 
 // The first two, which only a text with these words is searched for.

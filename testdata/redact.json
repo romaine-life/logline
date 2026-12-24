@@ -152,6 +152,9 @@
   {"note": "a public key and a hash are kept",
    "in": "-----BEGIN PUBLIC KEY----- 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
    "out": "-----BEGIN PUBLIC KEY----- 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+  {"note": "bare keys of Anthropic, Google and AWS",
+   "in": "echo sk-ant-made-up0123456789abcdef AIzaMadeUp012345678901234567890123456ab AKIAMADEUP0123456789 done",
+   "out": "echo *** *** *** done"},
   {"note": "names that only begin like one are kept",
    "in": "password_file=/run/pw key=3 passed=12 keyboard=us",
    "out": "password_file=/run/pw key=3 passed=12 keyboard=us"}

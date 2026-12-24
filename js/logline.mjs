@@ -276,6 +276,8 @@ const secrets = [
   // GitHub tokens, and OpenBao's (hvs., hvb., s., b.).
   [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, MARKER],
   [/\b(?:hvs|hvb|s|b)\.[A-Za-z0-9_-]{24,}\b/g, MARKER],
+  // Anthropic's keys and sign-ins, Google's API keys, and AWS's key ids.
+  [/\b(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}\b)/g, MARKER],
 ];
 
 /**
