@@ -51,6 +51,16 @@ void logline_logger_open(struct logline_logger *log, str path) {
     buf_put(&log->path, path);
 }
 
+void logline_open_kept(struct logline_logger *log, str path) {
+    while (atomic_flag_test_and_set_explicit(&log->busy, memory_order_acquire)) {
+    }
+    if (log->path.len == 0) {
+        buf_init(&log->path, alloc_process()); // not the heap of the run that is first, which ends with it
+        buf_put(&log->path, path);
+    }
+    atomic_flag_clear_explicit(&log->busy, memory_order_release);
+}
+
 void logline_close(struct logline_logger *log) {
     buf_drop(&log->path);
 }
