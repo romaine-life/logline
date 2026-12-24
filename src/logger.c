@@ -51,12 +51,30 @@ void logline_logger_open(struct logline_logger *log, str path) {
     buf_put(&log->path, path);
 }
 
+void logline_open_kept(struct logline_logger *log, str path) {
+    while (atomic_flag_test_and_set_explicit(&log->busy, memory_order_acquire)) {
+    }
+    if (log->path.len == 0) {
+        buf_init(&log->path, alloc_process()); // not the heap of the run that is first, which ends with it
+        buf_put(&log->path, path);
+    }
+    atomic_flag_clear_explicit(&log->busy, memory_order_release);
+}
+
 void logline_close(struct logline_logger *log) {
     buf_drop(&log->path);
 }
 
 str logline_path(const struct logline_logger *log) {
     return buf_str(&log->path);
+}
+
+void logline_status(const struct logline_logger *log, struct buf *out) {
+    str path = logline_path(log);
+    buf_put(out, path.len > 0 ? path : STR("no log file"));
+    if (path.len > 0 && !logline_os_append(path, STR(""))) {
+        buf_put(out, STR(" (it can't be written)"));
+    }
 }
 
 struct logline_time logline_now(void) {

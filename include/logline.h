@@ -87,11 +87,16 @@ struct logline_logger {
 // world-owns-every-log), so logline reads no environment and guesses no folder. An empty path
 // logs nothing.
 void logline_logger_open(struct logline_logger *log, str path);
-// Gives back what the logger holds.
+// An app's one log, open from here to the process's end: the first call opens it, a later one changes nothing. Each run of
+// an app is a thread of one process, so several may use the log at once and none of them may close it.
+void logline_open_kept(struct logline_logger *log, str path);
+// Gives back what the logger holds; never one kept.
 void logline_close(struct logline_logger *log);
 // The file the logger appends to; empty for none.
 str logline_path(const struct logline_logger *log);
 
+// For the person, appended to out: the file the logger appends to and whether it takes lines, or that there is none.
+void logline_status(const struct logline_logger *log, struct buf *out);
 // Writes one line at level.
 void logline_log(struct logline_logger *log, enum logline_level level, str msg, const struct logline_field *fields,
                  size_t count);
