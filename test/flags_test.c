@@ -1,4 +1,5 @@
 // A try of genesis's builder, never handed in: flags that change which file a call means.
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/inotify.h>
