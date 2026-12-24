@@ -95,6 +95,8 @@ void logline_close(struct logline_logger *log);
 // The file the logger appends to; empty for none.
 str logline_path(const struct logline_logger *log);
 
+// For the person, appended to out: the file the logger appends to and whether it takes lines, or that there is none.
+void logline_status(const struct logline_logger *log, struct buf *out);
 // Writes one line at level.
 void logline_log(struct logline_logger *log, enum logline_level level, str msg, const struct logline_field *fields,
                  size_t count);

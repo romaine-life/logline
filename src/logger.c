@@ -69,6 +69,14 @@ str logline_path(const struct logline_logger *log) {
     return buf_str(&log->path);
 }
 
+void logline_status(const struct logline_logger *log, struct buf *out) {
+    str path = logline_path(log);
+    buf_put(out, path.len > 0 ? path : STR("no log file"));
+    if (path.len > 0 && !logline_os_append(path, STR(""))) {
+        buf_put(out, STR(" (it can't be written)"));
+    }
+}
+
 struct logline_time logline_now(void) {
     return logline_os_now();
 }
