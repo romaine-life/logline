@@ -510,6 +510,8 @@ public static class LogLine
         // GitHub tokens, and OpenBao's (hvs., hvb., s., b.).
         (Secret(WordStart + @"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"), Marker),
         (Secret(WordStart + @"(?:hvs|hvb|s|b)\.[A-Za-z0-9_-]{24,}" + Boundary), Marker),
+        // Anthropic's keys and sign-ins, Google's API keys, and AWS's key ids.
+        (Secret(WordStart + @"(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}" + Boundary + ")"), Marker),
     ];
 
     private static Regex Secret(string pattern) => new(pattern, RegexOptions.CultureInvariant);
