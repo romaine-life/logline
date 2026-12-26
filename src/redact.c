@@ -8,12 +8,13 @@
 // (?i) here folds ASCII only, so the Kelvin sign is no 'k'.
 //
 // The time a text takes grows as its length does, whatever its bytes: what may be long is gone through from one place, never
-// from each place in it. So a name's pattern begins where its run of letters, digits, '_' and '-' does, if '=' or ':' comes
-// after it (REDACT_NAME), and says there what \b said: the '-' before the name's first letter, then the rest. What can't be
-// split another way isn't tried again (*+, ?>). And a word that every match has, in either case, is said as one of two, the
-// second of which never fits, (?:bearer|(*F)#): of one alone PCRE2 looks for the first and last letter's other case to the
-// text's end, again after each it finds. The C# and the JavaScript mask the same with the shorter patterns. (Until 12-26
-// 16 KB of "a-a-a-" took 50 s.)
+// from each place in it. So a name's pattern begins where its run of letters, digits, '_' and '-' does, if that is as long as
+// the pattern's shortest name and '=' or ':' comes after it (REDACT_NAME), and says there what \b said: the '-' before the name's
+// first letter, then the rest. What can't be split another way isn't tried again (*+, ?>). And a word that every match has, in
+// either case, is said as one of two, the second of which never fits, (?:bearer|#(*F)): of one alone PCRE2 looks for the first
+// and last letter's other case to the text's end, again after each it finds. The '#' is before the (*F) so that PCRE2 knows
+// what a match begins with. The C# and the JavaScript mask the same with the shorter patterns. (Until 12-26 16 KB of "a-a-a-"
+// took 50 s.)
 #include "logline_os.h"
 
 #include <stdatomic.h>
@@ -21,7 +22,14 @@
 #include <base/ascii.h>
 #include <pcre2_world.h>
 
-#define REDACT_NAME "(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]++[\"']?[\\t\\n\\f\\r ]*+[=:])"
+#define REDACT_NAME(least) "(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{" least ",}+[\"']?[\\t\\n\\f\\r ]*+[=:])"
+
+// After a name's '=' or ':': one without a value takes no such name on the next line for its own, as that one's value would stay.
+#define REDACT_NO_VALUE \
+    "(?![\\t\\f ]*+[\\n\\r][\\t\\n\\f\\r ]*+[\"']?" \
+    "(?:pat|bw_session|(?:set-)?cookie|code[_-]?verifier|authorization|" \
+    "[A-Za-z0-9_-]*(?:token|password|passwd|passphrase|[_-]pass|secret|(?:api|access|private|account|encryption|signing)[_-]?key))" \
+    "[\"']?[\\t\\n\\f\\r ]*+[=:])"
 
 static const struct {
     const char *pattern;
@@ -44,23 +52,23 @@ static const struct {
      "secret|key|api_key|apikey|x-goog-signature|x-amz-signature)=)[^&\\t\\n\\f\\r \"']+",
      "${1}" LOGLINE_MARKER, nullptr},
     // An Authorization header, with or without its scheme.
-    {"(?i)((?:authorization|(*F)#):[\\t\\n\\f\\r ]*+(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]*+)?)[^\\t\\n\\f\\r '\"]+",
+    {"(?i)((?:authorization|#(*F)):[\\t\\n\\f\\r ]*+(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]*+)?)[^\\t\\n\\f\\r '\"]+",
      "${1}" LOGLINE_MARKER, "authorization:"},
-    {"(?i)((?:bearer|(*F)#)[\\t\\n\\f\\r ]+)[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER, "bearer"},
-    {"(?i)\\b((?:basic|(*F)#)[\\t\\n\\f\\r ]+)[a-z0-9._~+/=-]{8,}", "${1}" LOGLINE_MARKER, "basic"},
+    {"(?i)((?:bearer|#(*F))[\\t\\n\\f\\r ]+)[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER, "bearer"},
+    {"(?i)\\b((?:basic|#(*F))[\\t\\n\\f\\r ]+)[a-z0-9._~+/=-]{8,}", "${1}" LOGLINE_MARKER, "basic"},
     // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD).
-    {"(?i)" REDACT_NAME "(-*+[A-Za-z0-9_-]*(?:\\b(?:token|pat|bw_session)|password|passwd|passphrase|[_-]pass|secret|"
+    {"(?i)" REDACT_NAME("3") "(-*+[A-Za-z0-9_-]*(?:\\b(?:token|pat|bw_session)|password|passwd|passphrase|[_-]pass|secret|"
      "(?:api|access|secret|private|account|encryption|signing)[_-]?key)[\"']?"
-     "[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"&]+",
+     "[\\t\\n\\f\\r ]*[=:]" REDACT_NO_VALUE "[\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"&]+",
      "${1}" LOGLINE_MARKER, nullptr},
     // Any name ending in token or _secret, code_verifier and authorization, also in single
     // quotes, keeping an Authorization scheme; a value of digits alone stays.
-    {"(?i)" REDACT_NAME "(-*+[A-Za-z0-9_-]*(?:token|[_-]secret|\\bcode[_-]?verifier|\\bauthorization)[\"']?[\\t\\n\\f\\r ]*[=:]"
+    {"(?i)" REDACT_NAME("5") "(-*+[A-Za-z0-9_-]*(?:token|[_-]secret|\\bcode[_-]?verifier|\\bauthorization)[\"']?[\\t\\n\\f\\r ]*[=:]" REDACT_NO_VALUE
      "[\\t\\n\\f\\r ]*[\"']?(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]+)?)[^\\t\\n\\f\\r '\"&,;}]*"
      "[^\\t\\n\\f\\r '\"&,;}0-9][^\\t\\n\\f\\r '\"&,;}]*",
      "${1}" LOGLINE_MARKER, nullptr},
     // A Cookie or Set-Cookie value, every cookie in it, to the end of the line or quote.
-    {"(?i)\\b((?:(?:set-)?cookie|(*F)#)[\"']?[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"][^\\n\\r'\"]*",
+    {"(?i)\\b((?:(?:set-)?cookie|#(*F))[\"']?[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"][^\\n\\r'\"]*",
      "${1}" LOGLINE_MARKER, "cookie"},
     // A command's flag: --token x, --password=x.
     {"(?i)(--(?:token|password|secret|api-key|client-secret)[= ])[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER, nullptr},
@@ -77,7 +85,7 @@ static const struct {
     {"\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}\\b)", LOGLINE_MARKER, nullptr},
 };
 
-enum : size_t { redact_key_end = 1 };
+enum : size_t { redact_key_end = 1, redact_key_row = 2 };
 enum : size_t { redact_count = sizeof redact_secrets / sizeof redact_secrets[0] };
 
 // The patterns, compiled once for the process's life, as the Rust's LazyLock kept them, from ix/base's
@@ -119,6 +127,15 @@ static void redact_compile(void) {
 
 static bool redact_base64(char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+}
+
+// Whether a text has as many letters of base64 in a row as a private key's full row (redact_key_row) at least.
+static bool redact_row(str text) {
+    size_t run = 0;
+    for (size_t i = 0; i < text.len && run < 64; i++) {
+        run = redact_base64(text.ptr[i]) ? run + 1U : 0;
+    }
+    return run >= 64;
 }
 
 // Where the base64 rows begin that stand before a private key's end line, which is at end: up to 200 of 16 letters or more,
@@ -303,7 +320,8 @@ static bool redact_all(str text, struct buf *out, struct redact_places *places) 
     bool finished = true;
     for (size_t i = 0; i < redact_count; i++) {
         const char *word = redact_secrets[i].word;
-        if (word != nullptr && !ascii_contains_fold(buf_str(&x), str_from(word))) {
+        if ((word != nullptr && !ascii_contains_fold(buf_str(&x), str_from(word))) ||
+            (i == redact_key_row && !redact_row(buf_str(&x)))) {
             continue;
         }
         if (!redact_one(i, memory, buf_str(&x), &y, places)) {

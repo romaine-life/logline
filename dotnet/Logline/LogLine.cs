@@ -475,6 +475,8 @@ public static class LogLine
     // Go's \b, ASCII's word boundary, before a word character; and anywhere.
     private const string WordStart = "(?<![A-Za-z0-9_])";
     private const string Boundary = "(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))";
+    // A name without a value takes no such name on the next line for its own: that one's value would stay.
+    private const string NoValue = @"(?![\t\f ]*[\n\r][\t\n\f\r ]*[""']?(?:pat|bw_session|(?:set-)?cookie|code[_-]?verifier|authorization|[A-Za-z0-9_-]*(?:token|password|passwd|passphrase|[_-]pass|secret|(?:api|access|private|account|encryption|signing)[_-]?key))[""']?[\t\n\f\r ]*[=:])";
     private const string Keep = "${1}" + Marker;
 
     // The estate's one list of credential shapes, the Go package's secrets exactly
@@ -495,10 +497,10 @@ public static class LogLine
         (Secret(@"(?i)(bearer[\t\n\f\r ]+)[^\t\n\f\r '""]+"), Keep),
         (Secret(@"(?i)" + WordStart + @"(basic[\t\n\f\r ]+)[a-z0-9._~+/=-]{8,}"), Keep),
         // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD).
-        (Secret(@"(?i)" + WordStart + @"((?:token|pat|bw_session|[A-Za-z0-9_-]*(?:password|passwd|passphrase|[_-]pass|secret|(?:api|access|secret|private|account|encryption|signing)[_-]?key))[""']?[\t\n\f\r ]*[=:][\t\n\f\r ]*[""']?)[^\t\n\f\r '""&]+"), Keep),
+        (Secret(@"(?i)" + WordStart + @"((?:token|pat|bw_session|[A-Za-z0-9_-]*(?:password|passwd|passphrase|[_-]pass|secret|(?:api|access|secret|private|account|encryption|signing)[_-]?key))[""']?[\t\n\f\r ]*[=:]" + NoValue + @"[\t\n\f\r ]*[""']?)[^\t\n\f\r '""&]+"), Keep),
         // Any name ending in token or _secret, code_verifier and authorization, also in
         // single quotes, keeping an Authorization scheme; a value of digits alone stays.
-        (Secret(@"(?i)" + WordStart + @"((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)[""']?[\t\n\f\r ]*[=:][\t\n\f\r ]*[""']?(?:(?:bearer|token|basic)[\t\n\f\r ]+)?)[^\t\n\f\r '""&,;}]*[^\t\n\f\r '""&,;}0-9][^\t\n\f\r '""&,;}]*"), Keep),
+        (Secret(@"(?i)" + WordStart + @"((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)[""']?[\t\n\f\r ]*[=:]" + NoValue + @"[\t\n\f\r ]*[""']?(?:(?:bearer|token|basic)[\t\n\f\r ]+)?)[^\t\n\f\r '""&,;}]*[^\t\n\f\r '""&,;}0-9][^\t\n\f\r '""&,;}]*"), Keep),
         // A Cookie or Set-Cookie value, every cookie in it, to the end of the line or quote.
         (Secret(@"(?i)" + WordStart + @"((?:set-)?cookie[""']?[\t\n\f\r ]*[=:][\t\n\f\r ]*[""']?)[^\t\n\f\r '""][^\n\r'""]*"), Keep),
         // A command's flag: --token x, --password=x.
