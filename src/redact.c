@@ -165,8 +165,57 @@ static size_t redact_rows(str text, size_t end) {
     return from;
 }
 
+// Which bytes of a text its patterns replace, for logline_redact_places. Each pattern goes through what the one before it
+// wrote, so where that came from in the text is kept beside it.
+struct redact_places {
+    uint8_t *hidden;      // of each byte of the text, whether it is replaced
+    struct buf from, now; // size_t: of each byte the pattern reads, and of the end, its place in the text; and of what it writes
+    size_t told;          // of what it reads, all before it is in now
+    size_t tail;          // so many of a match's last bytes are kept, as an address's '@' is
+};
+
+static size_t redact_from(const struct redact_places *p, size_t i) {
+    return ((const size_t *)(const void *)p->from.ptr)[i];
+}
+
+// From one place to another of what the pattern reads is replaced by the marker.
+static void redact_hide(struct redact_places *p, size_t from, size_t to) {
+    const size_t first = redact_from(p, from), past = redact_from(p, to);
+    buf_put(&p->now, str_slice(buf_str(&p->from), p->told * sizeof(size_t), (from - p->told) * sizeof(size_t)));
+    for (size_t i = 0; i < STR(LOGLINE_MARKER).len; i++) {
+        buf_put(&p->now, (str){(const char *)&first, sizeof first});
+    }
+    for (size_t i = first; i < past; i++) {
+        p->hidden[i] = 1;
+    }
+    p->told = to;
+}
+
+// One replacement that pcre2_substitute made: all of the match after its first group, but the tail.
+static int redact_replaced(pcre2_substitute_callout_block *block, void *ctx) {
+    struct redact_places *p = ctx;
+    if (block->subscount == 1) { // it begins again when what it writes didn't fit
+        p->told = 0;
+        buf_clear(&p->now);
+    }
+    redact_hide(p, block->ovector[block->oveccount > 1 ? 3 : 0], block->ovector[1] - p->tail);
+    return 0;
+}
+
+// The pattern is done: what it wrote is what the next one reads.
+static void redact_next(struct redact_places *p) {
+    if (p->told > 0) {
+        buf_put(&p->now, str_slice(buf_str(&p->from), p->told * sizeof(size_t), SIZE_MAX));
+        struct buf swap = p->from;
+        p->from = p->now;
+        p->now = swap;
+    }
+    p->told = 0;
+    buf_clear(&p->now);
+}
+
 // The private keys' last lines (redact_key_end) masked, as redact_one does.
-static bool redact_ends(pcre2_match_data *match, str in, struct buf *out) {
+static bool redact_ends(pcre2_match_data *match, str in, struct buf *out, struct redact_places *places) {
     size_t kept = 0, at = 0;
     for (;;) {
         const int rc = pcre2_match(redact_compiled[redact_key_end], (PCRE2_SPTR)in.ptr, in.len, at, 0, match, nullptr);
@@ -180,6 +229,9 @@ static bool redact_ends(pcre2_match_data *match, str in, struct buf *out) {
         if (from != SIZE_MAX) {
             buf_put(out, str_slice(in, kept, from - kept));
             buf_put(out, STR(LOGLINE_MARKER));
+            if (places != nullptr) {
+                redact_hide(places, from, at);
+            }
             kept = at;
         }
     }
@@ -187,7 +239,7 @@ static bool redact_ends(pcre2_match_data *match, str in, struct buf *out) {
 
 // in with every match of pattern i replaced, into out (emptied first); the match's memory from
 // memory. False when the search can't finish: out is the marker alone.
-static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct buf *out) {
+static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct buf *out, struct redact_places *places) {
     buf_clear(out);
     pcre2_match_data *match = pcre2_match_data_create_from_pattern(redact_compiled[i], memory);
     if (match == nullptr) {
@@ -196,7 +248,7 @@ static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct b
     PCRE2_SIZE size = in.len + in.len / 2 + 64;
     bool finished = true;
     if (i == redact_key_end) {
-        finished = redact_ends(match, in, out);
+        finished = redact_ends(match, in, out, places);
         if (!finished) {
             buf_clear(out);
             buf_put(out, STR(LOGLINE_MARKER));
@@ -204,11 +256,20 @@ static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct b
         pcre2_match_data_free(match);
         return finished;
     }
+    pcre2_match_context *telling = nullptr;
+    if (places != nullptr) {
+        telling = pcre2_match_context_create(memory);
+        if (telling == nullptr) {
+            fault("logline: no memory for a credential pattern's match");
+        }
+        places->tail = str_from(redact_secrets[i].with).ptr[str_from(redact_secrets[i].with).len - 1U] == '@' ? 1 : 0;
+        pcre2_set_substitute_callout(telling, redact_replaced, places);
+    }
     for (;;) {
         buf_reserve(out, size + 1);
         PCRE2_SIZE got = size;
         int rc = pcre2_substitute(redact_compiled[i], (PCRE2_SPTR)(in.len == 0 ? "" : in.ptr), in.len, 0,
-                                  PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, match, nullptr,
+                                  PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, match, telling,
                                   (PCRE2_SPTR)redact_secrets[i].with, PCRE2_ZERO_TERMINATED, (PCRE2_UCHAR *)out->ptr,
                                   &got);
         if (rc >= 0) {
@@ -225,12 +286,13 @@ static bool redact_one(size_t i, pcre2_general_context *memory, str in, struct b
         }
         size = got;
     }
+    pcre2_match_context_free(telling);
     pcre2_match_data_free(match);
     return finished;
 }
 
-// logline_redact, saying whether every search finished.
-static bool redact_all(str text, struct buf *out) {
+// logline_redact, saying whether every search finished; and with places, which bytes it replaced.
+static bool redact_all(str text, struct buf *out, struct redact_places *places) {
     redact_compile();
     struct allocator *a = alloc_heap();
     pcre2_general_context *memory = pcre2_world_context(a);
@@ -244,7 +306,17 @@ static bool redact_all(str text, struct buf *out) {
         if (word != nullptr && !ascii_contains_fold(buf_str(&x), str_from(word))) {
             continue;
         }
-        finished = redact_one(i, memory, buf_str(&x), &y) && finished;
+        if (!redact_one(i, memory, buf_str(&x), &y, places)) {
+            finished = false;
+            if (places != nullptr) {
+                places->told = 0;
+                buf_clear(&places->now);
+                redact_hide(places, 0, x.len);
+            }
+        }
+        if (places != nullptr) {
+            redact_next(places);
+        }
         struct buf swap = x;
         x = y;
         y = swap;
@@ -257,7 +329,23 @@ static bool redact_all(str text, struct buf *out) {
 }
 
 void logline_redact(str text, struct buf *out) {
-    (void)redact_all(text, out);
+    (void)redact_all(text, out, nullptr);
+}
+
+void logline_redact_places(str text, uint8_t *hidden) {
+    struct redact_places p = {.hidden = hidden};
+    struct buf out;
+    buf_init(&out, alloc_heap());
+    buf_init(&p.from, alloc_heap());
+    buf_init(&p.now, alloc_heap());
+    buf_reserve(&p.from, (text.len + 1U) * sizeof(size_t));
+    for (size_t i = 0; i <= text.len; i++) {
+        buf_put(&p.from, (str){(const char *)&i, sizeof i});
+    }
+    (void)redact_all(text, &out, &p);
+    buf_drop(&p.now);
+    buf_drop(&p.from);
+    buf_drop(&out);
 }
 
 // The entry's message and values masked in place; *masked: something was.
@@ -266,7 +354,7 @@ static bool redact_entry(struct logline_entry *e, bool *masked) {
     struct buf text, red;
     buf_init(&text, a);
     buf_init(&red, a);
-    bool ok = redact_all(buf_str(&e->message), &red);
+    bool ok = redact_all(buf_str(&e->message), &red, nullptr);
     if (ok && !str_eq(buf_str(&red), buf_str(&e->message))) {
         *masked = true;
         buf_clear(&e->message);
@@ -281,7 +369,7 @@ static bool redact_entry(struct logline_entry *e, bool *masked) {
         size_t name = text.len;
         buf_put(&text, buf_str(&f->value));
         // A name that is itself a credential's shape leaves nothing to write the value under.
-        ok = redact_all(buf_str(&text), &red) && str_starts_with(buf_str(&red), str_slice(buf_str(&text), 0, name));
+        ok = redact_all(buf_str(&text), &red, nullptr) && str_starts_with(buf_str(&red), str_slice(buf_str(&text), 0, name));
         if (ok && !str_eq(buf_str(&red), buf_str(&text))) {
             *masked = true;
             buf_clear(&f->value);

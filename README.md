@@ -70,6 +70,7 @@ What a later port relies on:
   lists them at exit as kept, not leaked); each call's own PCRE2 memory (the match data and its heap
   frames) comes from the heap. Both go through
   [ix/pcre2-world](https://forgejo.romaine.life/ix/pcre2-world) (kb c-world-memory-model).
+  `logline_redact_places(text, hidden)` says which bytes that replaces, for one who reads a text in more than one way.
 - **Outside code** (`uses`): PCRE2, and yyjson for the tests, by their names on the world's list
   (ix/ix `release/outside.pin`), which pins and configures them for every component.
 - **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (Nelson, 2026-12-08: an

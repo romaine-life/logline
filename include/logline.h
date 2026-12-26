@@ -123,6 +123,9 @@ void logline_hand_on(logline_hand_fn *fn, void *ctx);
 // command's output or arguments, another tool's error text, a URL, a header. Every home PC's
 // everyday NAS sign-in can read the pile.
 void logline_redact(str text, struct buf *out);
+// Which bytes of text logline_redact replaces: hidden has one for each, and those are set to 1, the others left as they were.
+// For one who reads a text in more than one way, and keeps nothing of what is a credential in any of them.
+void logline_redact_places(str text, uint8_t *hidden);
 // A line of a log file (without its newline) with its message and every field masked so, appended to out: a field is
 // masked with its name before it, so password=x is too, and a line that holds nothing to mask is as it was. False, and
 // out left as it was, when it can't be masked: it isn't a line logline writes, or a search can't say whether it holds a
