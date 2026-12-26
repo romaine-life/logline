@@ -9,10 +9,11 @@
 //
 // The time a text takes grows as its length does, whatever its bytes: what may be long is gone through from one place, never
 // from each place in it. So a name's pattern begins where its run of letters, digits, '_' and '-' does, if '=' or ':' comes
-// after it, and says there what \b said (the '-' before the name's first letter, then the rest), and what can't be split another way isn't tried again (*+, ?>).
-// And a word that every match has, in either case, is said as one of two, the second of which never fits: (?:bearer|(*F)#). Of
-// one alone PCRE2 looks for the first and last letter's other case to the text's end, again after each it finds.
-// The C# and the JavaScript mask the same with the shorter patterns. (Until 12-26 16 KB of "a-a-a-" took 50 s.)
+// after it (REDACT_NAME), and says there what \b said: the '-' before the name's first letter, then the rest. What can't be
+// split another way isn't tried again (*+, ?>). And a word that every match has, in either case, is said as one of two, the
+// second of which never fits, (?:bearer|(*F)#): of one alone PCRE2 looks for the first and last letter's other case to the
+// text's end, again after each it finds. The C# and the JavaScript mask the same with the shorter patterns. (Until 12-26
+// 16 KB of "a-a-a-" took 50 s.)
 #include "logline_os.h"
 
 #include <stdatomic.h>
@@ -37,11 +38,11 @@ static const struct {
     {"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----", LOGLINE_MARKER, "private key"},
     {"(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]{64})(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])"
      "(?=[A-Za-z0-9+/]*[0-9])(?:[A-Za-z0-9+/]{64}|[A-Za-z0-9+/]{70}|[A-Za-z0-9+/]{76})(?![A-Za-z0-9+/=])",
-     LOGLINE_MARKER},
+     LOGLINE_MARKER, nullptr},
     // A URL's query parameter: ?code=, &sig=, &access_token= and the like.
     {"(?i)([?&](?:code|state|sig|signature|token|access_token|id_token|refresh_token|client_secret|password|passwd|"
      "secret|key|api_key|apikey|x-goog-signature|x-amz-signature)=)[^&\\t\\n\\f\\r \"']+",
-     "${1}" LOGLINE_MARKER},
+     "${1}" LOGLINE_MARKER, nullptr},
     // An Authorization header, with or without its scheme.
     {"(?i)((?:authorization|(*F)#):[\\t\\n\\f\\r ]*+(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]*+)?)[^\\t\\n\\f\\r '\"]+",
      "${1}" LOGLINE_MARKER, "authorization:"},
@@ -51,29 +52,29 @@ static const struct {
     {"(?i)" REDACT_NAME "(-*+[A-Za-z0-9_-]*(?:\\b(?:token|pat|bw_session)|password|passwd|passphrase|[_-]pass|secret|"
      "(?:api|access|secret|private|account|encryption|signing)[_-]?key)[\"']?"
      "[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"&]+",
-     "${1}" LOGLINE_MARKER},
+     "${1}" LOGLINE_MARKER, nullptr},
     // Any name ending in token or _secret, code_verifier and authorization, also in single
     // quotes, keeping an Authorization scheme; a value of digits alone stays.
     {"(?i)" REDACT_NAME "(-*+[A-Za-z0-9_-]*(?:token|[_-]secret|\\bcode[_-]?verifier|\\bauthorization)[\"']?[\\t\\n\\f\\r ]*[=:]"
      "[\\t\\n\\f\\r ]*[\"']?(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]+)?)[^\\t\\n\\f\\r '\"&,;}]*"
      "[^\\t\\n\\f\\r '\"&,;}0-9][^\\t\\n\\f\\r '\"&,;}]*",
-     "${1}" LOGLINE_MARKER},
+     "${1}" LOGLINE_MARKER, nullptr},
     // A Cookie or Set-Cookie value, every cookie in it, to the end of the line or quote.
     {"(?i)\\b((?:(?:set-)?cookie|(*F)#)[\"']?[\\t\\n\\f\\r ]*[=:][\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"][^\\n\\r'\"]*",
      "${1}" LOGLINE_MARKER, "cookie"},
     // A command's flag: --token x, --password=x.
-    {"(?i)(--(?:token|password|secret|api-key|client-secret)[= ])[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER},
+    {"(?i)(--(?:token|password|secret|api-key|client-secret)[= ])[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER, nullptr},
     // The user and password in a URL.
-    {"(://)[^/@\\t\\n\\f\\r '\"]+@", "${1}" LOGLINE_MARKER "@"},
+    {"(://)[^/@\\t\\n\\f\\r '\"]+@", "${1}" LOGLINE_MARKER "@", nullptr},
     // A JWT: three parts, or two long ones, from the first eyJ of its run.
     {"(?<![A-Za-z0-9_-])((?>[A-Za-z0-9_-]*?(?=eyJ)))"
      "(?:eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,})",
      "${1}" LOGLINE_MARKER, "eyJ"},
     // GitHub tokens, and OpenBao's (hvs., hvb., s., b.).
-    {"\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", LOGLINE_MARKER},
-    {"\\b(?:hvs|hvb|s|b)\\.[A-Za-z0-9_-]{24,}\\b", LOGLINE_MARKER},
+    {"\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", LOGLINE_MARKER, nullptr},
+    {"\\b(?:hvs|hvb|s|b)\\.[A-Za-z0-9_-]{24,}\\b", LOGLINE_MARKER, nullptr},
     // Anthropic's keys and sign-ins, Google's API keys, and AWS's key ids.
-    {"\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}\\b)", LOGLINE_MARKER},
+    {"\\b(?:sk-ant-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}\\b)", LOGLINE_MARKER, nullptr},
 };
 
 enum : size_t { redact_key_end = 1 };
