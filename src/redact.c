@@ -358,8 +358,9 @@ void logline_redact_places(str text, uint8_t *hidden) {
     buf_init(&p.now, alloc_heap());
     buf_reserve(&p.from, (text.len + 1U) * sizeof(size_t));
     for (size_t i = 0; i <= text.len; i++) {
-        buf_put(&p.from, (str){(const char *)&i, sizeof i});
+        ((size_t *)(void *)p.from.ptr)[i] = i;
     }
+    p.from.len = (text.len + 1U) * sizeof(size_t);
     (void)redact_all(text, &out, &p);
     buf_drop(&p.now);
     buf_drop(&p.from);
