@@ -260,11 +260,12 @@ const secrets = [
   [/(authorization:[\t\n\f\r ]*(?:bearer|token|basic)?[\t\n\f\r ]*)[^\t\n\f\r '"]+/gi, keep],
   [/(bearer[\t\n\f\r ]+)[^\t\n\f\r '"]+/gi, keep],
   [/\b(basic[\t\n\f\r ]+)[a-z0-9._~+/=-]{8,}/gi, keep],
-  // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD).
-  [/\b((?:token|pat|bw_session|[A-Za-z0-9_-]*(?:password|passwd|passphrase|[_-]pass|secret|(?:api|access|secret|private|account|encryption|signing)[_-]?key))["']?[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?)[^\t\n\f\r '"&]+/gi, keep],
+  // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD). One without a
+  // value takes no such name on the next line for its own: that one's value would stay.
+  [/\b((?:token|pat|bw_session|[A-Za-z0-9_-]*(?:password|passwd|passphrase|[_-]pass|secret|(?:api|access|secret|private|account|encryption|signing)[_-]?key))["']?[\t\n\f\r ]*[=:](?![\t\f ]*[\n\r][\t\n\f\r ]*["']?(?:pat|bw_session|(?:set-)?cookie|code[_-]?verifier|authorization|[A-Za-z0-9_-]*(?:token|password|passwd|passphrase|[_-]pass|secret|(?:api|access|private|account|encryption|signing)[_-]?key))["']?[\t\n\f\r ]*[=:])[\t\n\f\r ]*["']?)[^\t\n\f\r '"&]+/gi, keep],
   // Any name ending in token or _secret, code_verifier and authorization, also in single
   // quotes, keeping an Authorization scheme; a value of digits alone stays.
-  [/\b((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)["']?[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?(?:(?:bearer|token|basic)[\t\n\f\r ]+)?)[^\t\n\f\r '"&,;}]*[^\t\n\f\r '"&,;}0-9][^\t\n\f\r '"&,;}]*/gi, keep],
+  [/\b((?:[A-Za-z0-9_-]*(?:token|[_-]secret)|code[_-]?verifier|authorization)["']?[\t\n\f\r ]*[=:](?![\t\f ]*[\n\r][\t\n\f\r ]*["']?(?:pat|bw_session|(?:set-)?cookie|code[_-]?verifier|authorization|[A-Za-z0-9_-]*(?:token|password|passwd|passphrase|[_-]pass|secret|(?:api|access|private|account|encryption|signing)[_-]?key))["']?[\t\n\f\r ]*[=:])[\t\n\f\r ]*["']?(?:(?:bearer|token|basic)[\t\n\f\r ]+)?)[^\t\n\f\r '"&,;}]*[^\t\n\f\r '"&,;}0-9][^\t\n\f\r '"&,;}]*/gi, keep],
   // A Cookie or Set-Cookie value, every cookie in it, to the end of the line or quote.
   [/\b((?:set-)?cookie["']?[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?)[^\t\n\f\r '"][^\n\r'"]*/gi, keep],
   // A command's flag: --token x, --password=x.

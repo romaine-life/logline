@@ -1,6 +1,6 @@
 // testdata/redact.json, which the C# and JavaScript run too: each case masked as it says, and masking
 // twice changes nothing. The Rust's tests/redact.rs carried over. And a line already in a log file masked whole
-// (logline_redact_line), or refused.
+// (logline_redact_line), or refused. And logline_redact_places says the same bytes.
 #include "../src/logline_os.h"
 
 #include <stdio.h>
@@ -11,6 +11,35 @@
 
 static str json_str(yyjson_val *v) {
     return (str){yyjson_get_str(v), yyjson_get_len(v)};
+}
+
+// What logline_redact_places says is replaced, is: with a marker for each run of it, the text is the masked one (where two
+// markers touch, one).
+static void places_are(str in, str want) {
+    uint8_t *hidden = ALLOC_ZEROED(alloc_heap(), uint8_t, in.len + 1U);
+    struct buf got, one;
+    buf_init(&got, alloc_heap());
+    buf_init(&one, alloc_heap());
+    logline_redact_places(in, hidden);
+    for (size_t i = 0; i < in.len; i++) {
+        if (hidden[i] == 0) {
+            buf_put_byte(&got, in.ptr[i]);
+        } else if (i == 0 || hidden[i - 1U] == 0) {
+            buf_put(&got, STR(LOGLINE_MARKER));
+        }
+    }
+    for (size_t i = 0; i < want.len; i++) {
+        const bool again = str_ends_with(buf_str(&one), STR(LOGLINE_MARKER)) && str_starts_with(str_slice(want, i, SIZE_MAX), STR(LOGLINE_MARKER));
+        if (again) {
+            i += STR(LOGLINE_MARKER).len - 1U;
+        } else {
+            buf_put_byte(&one, want.ptr[i]);
+        }
+    }
+    LOGLINE_CHECK(str_eq(buf_str(&got), buf_str(&one)));
+    buf_drop(&one);
+    buf_drop(&got);
+    ALLOC_DROP(alloc_heap(), hidden, in.len + 1U);
 }
 
 static void redact_golden(void) {
@@ -33,6 +62,7 @@ static void redact_golden(void) {
             fprintf(stderr, "%s:\n  got  %.*s\n  want %.*s\n", note, (int)got.len, got.ptr, (int)want.len, want.ptr);
             LOGLINE_CHECK(false);
         }
+        places_are(in, want);
         logline_redact(want, &again);
         if (!str_eq(buf_str(&again), want)) {
             fprintf(stderr, "%s: masking twice changed it to %.*s\n", note, (int)again.len, again.ptr);
@@ -76,14 +106,42 @@ static void redact_lines(void) {
     for (size_t i = 0; i < (size_t)10'100'000; i++) {
         buf_put_byte(&line, 'a');
     }
+    buf_put(&line, STR("=x"));
     LOGLINE_CHECK(!logline_redact_line(buf_str(&line), &got));
     LOGLINE_CHECK(got.len == 0);
     buf_drop(&line);
     buf_drop(&got);
 }
 
+// What a program printed may be one long line of anything, and all that is to be sent home waits while it is masked: the time
+// grows as the length does, not as its square (16 KB of "a-" took 50 s), and what comes after it is masked still.
+static void redact_long(void) {
+    static const struct {
+        const char *first, *again;
+    } lines[] = {{"", "a-"}, {"", "eyJ"}, {"a-b-c-password", " "}, {"authorization:", " "}, {"page_token=", "1"}};
+    struct buf line, got;
+    buf_init(&line, alloc_heap());
+    buf_init(&got, alloc_heap());
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+        buf_clear(&line);
+        buf_clear(&got);
+        buf_put(&line, str_from(lines[i].first));
+        while (line.len < (size_t)32 << 10U) {
+            buf_put(&line, str_from(lines[i].again));
+        }
+        const size_t same = line.len;
+        buf_put(&line, STR("''\n\"password\": \"made-up\""));
+        logline_redact(buf_str(&line), &got);
+        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), 0, same), str_slice(buf_str(&line), 0, same)));
+        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), same, SIZE_MAX), STR("''\n\"password\": \"***\"")));
+    }
+    buf_drop(&got);
+    buf_drop(&line);
+}
+
 int main(void) {
     redact_golden();
+    redact_long();
     redact_lines();
     return check_end("redact");
 }

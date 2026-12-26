@@ -157,5 +157,11 @@
    "out": "echo *** *** *** done"},
   {"note": "names that only begin like one are kept",
    "in": "password_file=/run/pw key=3 passed=12 keyboard=us",
-   "out": "password_file=/run/pw key=3 passed=12 keyboard=us"}
+   "out": "password_file=/run/pw key=3 passed=12 keyboard=us"},
+  {"note": "a name without a value takes no name on the next line for its own",
+   "in": "password:\nsecret: zebrafish\ntoken=\r\n  \"DB_PASSWORD\": \"zebrafish\"",
+   "out": "password:\nsecret: ***\ntoken=\r\n  \"DB_PASSWORD\": \"***\""},
+  {"note": "a value on the line after its name",
+   "in": "password:\n  zebrafish\nx_token:\nzebra=",
+   "out": "password:\n  ***\nx_token:\n***"}
 ]
