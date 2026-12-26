@@ -130,6 +130,9 @@ arguments it was run with, another tool's error text, a URL, a header, a contain
 Text the program writes itself (its own messages, counts, paths it chose) needs none.
 In C, a text one of the shapes' searches can't finish on (PCRE2's match limit; Go's RE2 has
 none) comes back as `***` whole, since nothing can say it holds no credential.
+In C the time a text takes grows as its length does, whatever its bytes (`src/redact.c` says how its patterns see to that):
+1 MB took 0.1 to 0.7 s of ordinary text and at most 1.2 s of 1,600 made to be slow, on upstairspc at work, 2026-12-26.
+Until that day 16 KB of `a-a-a-` took 50 s; the C# and the JavaScript still have those patterns.
 
 ```c
 logline_redact(error_text, &masked); // appended to a struct buf

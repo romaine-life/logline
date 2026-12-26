@@ -76,14 +76,42 @@ static void redact_lines(void) {
     for (size_t i = 0; i < (size_t)10'100'000; i++) {
         buf_put_byte(&line, 'a');
     }
+    buf_put(&line, STR("=x"));
     LOGLINE_CHECK(!logline_redact_line(buf_str(&line), &got));
     LOGLINE_CHECK(got.len == 0);
     buf_drop(&line);
     buf_drop(&got);
 }
 
+// What a program printed may be one long line of anything, and all that is to be sent home waits while it is masked: the time
+// grows as the length does, not as its square (16 KB of "a-" took 50 s), and what comes after it is masked still.
+static void redact_long(void) {
+    static const struct {
+        const char *first, *again;
+    } lines[] = {{"", "a-"}, {"", "eyJ"}, {"a-b-c-password", " "}, {"authorization:", " "}, {"token=", "1"}};
+    struct buf line, got;
+    buf_init(&line, alloc_heap());
+    buf_init(&got, alloc_heap());
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+        buf_clear(&line);
+        buf_clear(&got);
+        buf_put(&line, str_from(lines[i].first));
+        while (line.len < (size_t)32 << 10U) {
+            buf_put(&line, str_from(lines[i].again));
+        }
+        const size_t same = line.len;
+        buf_put(&line, STR("\n\"password\": \"made-up\""));
+        logline_redact(buf_str(&line), &got);
+        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), 0, same), str_slice(buf_str(&line), 0, same)));
+        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), same, SIZE_MAX), STR("\n\"password\": \"***\"")));
+    }
+    buf_drop(&got);
+    buf_drop(&line);
+}
+
 int main(void) {
     redact_golden();
+    redact_long();
     redact_lines();
     return check_end("redact");
 }
