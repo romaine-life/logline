@@ -24,6 +24,11 @@
 
 #define REDACT_NAME(least) "(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{" least ",}+[\"']?[\\t\\n\\f\\r ]*+[=:])"
 
+// What a name ends with is looked for at its end alone, backwards: it is all of the run up to there. The '-' or '_' that has to
+// stand before some isn't one that the run begins with ("--pass=").
+#define REDACT_NOT_ALONE(end) "(?!" end "[\"']?[\\t\\n\\f\\r ]*+[=:])"
+#define REDACT_KEY(of) "(?<=" of "key|" of "[_-]key)|"
+
 // After a name's '=' or ':': one without a value takes no such name on the next line for its own, as that one's value would stay.
 #define REDACT_NO_VALUE \
     "(?![\\t\\f ]*+[\\n\\r][\\t\\n\\f\\r ]*+[\"']?" \
@@ -57,13 +62,16 @@ static const struct {
     {"(?i)((?:bearer|#(*F))[\\t\\n\\f\\r ]+)[^\\t\\n\\f\\r '\"]+", "${1}" LOGLINE_MARKER, "bearer"},
     {"(?i)\\b((?:basic|#(*F))[\\t\\n\\f\\r ]+)[a-z0-9._~+/=-]{8,}", "${1}" LOGLINE_MARKER, "basic"},
     // NAME=value and "name": "value", for the names credentials go by, with anything in front (DB_PASSWORD).
-    {"(?i)" REDACT_NAME("3") "(-*+[A-Za-z0-9_-]*(?:\\b(?:token|pat|bw_session)|password|passwd|passphrase|[_-]pass|secret|"
-     "(?:api|access|secret|private|account|encryption|signing)[_-]?key)[\"']?"
+    {"(?i)" REDACT_NAME("3") "(-*+" REDACT_NOT_ALONE("pass") "[A-Za-z0-9_-]*+(?:"
+     "(?<=\\btoken|\\bpat|\\bbw_session|password|passwd|passphrase|[_-]pass|secret)|"
+     "(?<=key)(?:" REDACT_KEY("api") REDACT_KEY("access") REDACT_KEY("secret") REDACT_KEY("private") REDACT_KEY("account")
+     REDACT_KEY("encryption") "(?<=signingkey|signing[_-]key)))[\"']?"
      "[\\t\\n\\f\\r ]*[=:]" REDACT_NO_VALUE "[\\t\\n\\f\\r ]*[\"']?)[^\\t\\n\\f\\r '\"&]+",
      "${1}" LOGLINE_MARKER, nullptr},
     // Any name ending in token or _secret, code_verifier and authorization, also in single
     // quotes, keeping an Authorization scheme; a value of digits alone stays.
-    {"(?i)" REDACT_NAME("5") "(-*+[A-Za-z0-9_-]*(?:token|[_-]secret|\\bcode[_-]?verifier|\\bauthorization)[\"']?[\\t\\n\\f\\r ]*[=:]" REDACT_NO_VALUE
+    {"(?i)" REDACT_NAME("5") "(-*+" REDACT_NOT_ALONE("secret") "[A-Za-z0-9_-]*+"
+     "(?<=token|[_-]secret|\\bcodeverifier|\\bcode[_-]verifier|\\bauthorization)[\"']?[\\t\\n\\f\\r ]*[=:]" REDACT_NO_VALUE
      "[\\t\\n\\f\\r ]*[\"']?(?:(?:bearer|token|basic)[\\t\\n\\f\\r ]+)?)[^\\t\\n\\f\\r '\"&,;}]*"
      "[^\\t\\n\\f\\r '\"&,;}0-9][^\\t\\n\\f\\r '\"&,;}]*",
      "${1}" LOGLINE_MARKER, nullptr},
