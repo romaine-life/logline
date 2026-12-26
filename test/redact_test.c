@@ -88,7 +88,7 @@ static void redact_lines(void) {
 static void redact_long(void) {
     static const struct {
         const char *first, *again;
-    } lines[] = {{"", "a-"}, {"", "eyJ"}, {"a-b-c-password", " "}, {"authorization:", " "}, {"token=", "1"}};
+    } lines[] = {{"", "a-"}, {"", "eyJ"}, {"a-b-c-password", " "}, {"authorization:", " "}, {"page_token=", "1"}};
     struct buf line, got;
     buf_init(&line, alloc_heap());
     buf_init(&got, alloc_heap());
