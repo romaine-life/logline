@@ -100,10 +100,10 @@ static void redact_long(void) {
             buf_put(&line, str_from(lines[i].again));
         }
         const size_t same = line.len;
-        buf_put(&line, STR("\n\"password\": \"made-up\""));
+        buf_put(&line, STR("''\n\"password\": \"made-up\""));
         logline_redact(buf_str(&line), &got);
         LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), 0, same), str_slice(buf_str(&line), 0, same)));
-        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), same, SIZE_MAX), STR("\n\"password\": \"***\"")));
+        LOGLINE_CHECK(str_eq(str_slice(buf_str(&got), same, SIZE_MAX), STR("''\n\"password\": \"***\"")));
     }
     buf_drop(&got);
     buf_drop(&line);
