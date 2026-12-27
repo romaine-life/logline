@@ -167,7 +167,7 @@ A new shape goes into every implementation and `testdata/redact.json`, which the
 ## Testing
 
 ```sh
-bootstrap test ix/logline=<this checkout>   # in an ix/ix checkout (its ix.md, §8.1)
+genesis part ix/logline:<branch>   # from a pushed branch
 dotnet test logline.sln
 npm test
 ```
